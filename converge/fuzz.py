@@ -1,0 +1,289 @@
+"""Randomized convergence fuzzer.
+
+For each trial: create N replicas (3-5) of one CRDT type, then interleave
+random local operations with random one-way state transfers (some
+in-memory, some round-tripped through the JSON-able state form, i.e. a
+simulated network message).  Finally run a full anti-entropy pass in a
+random order and assert that
+
+1. every replica exposes the identical observable value, and
+2. merging all final states into a fresh replica in a *different* random
+   order yields that same value (merge order does not matter), and
+3. a type-specific semantic oracle holds (counter totals, LWW picks the
+   write with the greatest timestamp, RGA keeps exactly the inserted
+   characters that were never deleted, OR-Set only holds added elements).
+
+Run from the command line:  ``python3 -m converge.fuzz --trials 200``
+"""
+
+import argparse
+import random
+import sys
+import time
+
+from .gcounter import GCounter, PNCounter
+from .lww import LWWRegister
+from .orset import ORSet
+from .rga import RGA
+
+ALPHABET = "abcdefghijklmnopqrstuvwxyz "
+
+
+class ConvergenceError(AssertionError):
+    pass
+
+
+class SimClock:
+    """Shared simulated time with a per-replica skew; may freeze or jump back."""
+
+    def __init__(self, world, skew, rng):
+        self.world = world
+        self.skew = skew
+        self.rng = rng
+
+    def __call__(self):
+        jitter = -40 if self.rng.random() < 0.05 else 0  # occasional jump back
+        return self.world[0] + self.skew + jitter
+
+
+# ----------------------------------------------------------------------
+# per-type adapters: make / op / view / transport / oracle
+
+class _Kind:
+    name = ""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.log = []
+
+    def transport(self, obj):  # simulate a network hop via serial state
+        return obj
+
+
+class GCounterKind(_Kind):
+    name = "gcounter"
+
+    def make(self, rid):
+        return GCounter(rid)
+
+    def op(self, obj):
+        n = self.rng.randint(1, 5)
+        obj.increment(n)
+        self.log.append(n)
+
+    def view(self, obj):
+        return obj.value
+
+    def transport(self, obj):
+        return GCounter.from_state("tmp", obj.to_state())
+
+    def oracle(self, value):
+        if value != sum(self.log):
+            raise ConvergenceError("gcounter %d != total increments %d"
+                                   % (value, sum(self.log)))
+
+
+class PNCounterKind(_Kind):
+    name = "pncounter"
+
+    def make(self, rid):
+        return PNCounter(rid)
+
+    def op(self, obj):
+        n = self.rng.randint(-5, 5)
+        obj.increment(n)
+        self.log.append(n)
+
+    def view(self, obj):
+        return obj.value
+
+    def transport(self, obj):
+        return PNCounter.from_state("tmp", obj.to_state())
+
+    def oracle(self, value):
+        if value != sum(self.log):
+            raise ConvergenceError("pncounter %d != net total %d"
+                                   % (value, sum(self.log)))
+
+
+class LWWKind(_Kind):
+    name = "lww"
+
+    def __init__(self, rng):
+        super().__init__(rng)
+        self.world = [1000]
+
+    def make(self, rid):
+        skew = self.rng.randint(-60, 60)
+        return LWWRegister(rid, clock=SimClock(self.world, skew, self.rng))
+
+    def op(self, obj):
+        value = "%s:%d" % (obj.replica_id, len(self.log))
+        ts = obj.set(value)
+        self.log.append((ts, value))
+
+    def tick(self):
+        self.world[0] += self.rng.randint(0, 3)
+
+    def view(self, obj):
+        return (obj.get(), obj.timestamp)
+
+    def transport(self, obj):
+        return LWWRegister("tmp", clock=lambda: 0).load_state(obj.to_state())
+
+    def oracle(self, value):
+        if self.log:
+            best = max(self.log)
+            if value != (best[1], best[0]):
+                raise ConvergenceError("lww kept %r, latest write was %r"
+                                       % (value, best))
+
+
+class ORSetKind(_Kind):
+    name = "orset"
+
+    def __init__(self, rng):
+        super().__init__(rng)
+        self.added = set()
+
+    def make(self, rid):
+        return ORSet(rid)
+
+    def op(self, obj):
+        element = self.rng.choice("uvwxyz")
+        if self.rng.random() < 0.55 or element not in obj:
+            obj.add(element)
+            self.added.add(element)
+        else:
+            obj.remove(element)
+
+    def view(self, obj):
+        return tuple(obj.elements())
+
+    def transport(self, obj):
+        return ORSet.from_state("tmp", obj.to_state())
+
+    def oracle(self, value):
+        if not set(value) <= self.added:
+            raise ConvergenceError("orset holds never-added %r" % (value,))
+
+
+class RGAKind(_Kind):
+    name = "rga"
+
+    def __init__(self, rng):
+        super().__init__(rng)
+        self.inserted = {}
+        self.deleted = set()
+
+    def make(self, rid):
+        return RGA(rid)
+
+    def op(self, obj):
+        n = len(obj)
+        if n and self.rng.random() < 0.3:
+            i = self.rng.randrange(n)
+            count = min(n - i, self.rng.randint(1, 3))
+            self.deleted.update(obj.delete(i, count))
+        else:
+            text = "".join(self.rng.choice(ALPHABET)
+                           for _ in range(self.rng.randint(1, 4)))
+            ids = obj.insert(self.rng.randint(0, n), text)
+            for nid, ch in zip(ids, text):
+                self.inserted[nid] = ch
+
+    def view(self, obj):
+        return obj.text()
+
+    def transport(self, obj):
+        return RGA.from_state("tmp", obj.to_state())
+
+    def oracle(self, value):
+        expected = len(self.inserted) - len(self.deleted)
+        if len(value) != expected:
+            raise ConvergenceError("rga length %d, expected %d" % (len(value), expected))
+        if sorted(value) != sorted(ch for nid, ch in self.inserted.items()
+                                   if nid not in self.deleted):
+            raise ConvergenceError("rga characters differ from surviving inserts")
+
+
+KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RGAKind)}
+
+
+# ----------------------------------------------------------------------
+
+def run_trial(kind_name, seed, ops=60):
+    """One trial; returns the converged observable value or raises."""
+    rng = random.Random(seed)
+    kind = KINDS[kind_name](rng)
+    n = rng.randint(3, 5)
+    rids = ["r%d" % i for i in range(n)]
+    reps = [kind.make(rid) for rid in rids]
+
+    for _ in range(ops):
+        if hasattr(kind, "tick"):
+            kind.tick()
+        if rng.random() < 0.65:
+            kind.op(rng.choice(reps))
+        else:
+            a, b = rng.sample(range(n), 2)
+            src = reps[a]
+            if rng.random() < 0.5:
+                src = kind.transport(src)
+            reps[b].merge(src)
+
+    # anti-entropy: chain everything into one replica, then fan back out
+    order = list(range(n))
+    rng.shuffle(order)
+    for x, y in zip(order, order[1:]):
+        reps[y].merge(kind.transport(reps[x]))
+    hub = order[-1]
+    fan = order[:-1]
+    rng.shuffle(fan)
+    for x in fan:
+        reps[x].merge(kind.transport(reps[hub]))
+
+    views = [kind.view(r) for r in reps]
+    if any(v != views[0] for v in views):
+        raise ConvergenceError("%s seed %d diverged: %r" % (kind_name, seed, views))
+
+    # merge order independence: fold final states in another order
+    fresh = kind.make("fresh")
+    other = list(range(n))
+    rng.shuffle(other)
+    for x in other:
+        fresh.merge(kind.transport(reps[x]))
+    if kind.view(fresh) != views[0]:
+        raise ConvergenceError("%s seed %d: fold order changed result" % (kind_name, seed))
+
+    kind.oracle(views[0])
+    return views[0]
+
+
+def run_fuzz(kind_name, trials=200, seed=0, ops=60):
+    """Run ``trials`` trials; returns number passed (raises on failure)."""
+    for t in range(trials):
+        run_trial(kind_name, seed * 100003 + t, ops=ops)
+    return trials
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="python3 -m converge.fuzz",
+                                description="CRDT convergence fuzzer")
+    p.add_argument("--trials", type=int, default=200)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--ops", type=int, default=60)
+    p.add_argument("--kind", choices=sorted(KINDS), action="append")
+    args = p.parse_args(argv)
+    kinds = args.kind or list(KINDS)
+    total = time.time()
+    for name in kinds:
+        start = time.time()
+        run_fuzz(name, args.trials, args.seed, args.ops)
+        print("%-10s %4d trials converged  (%.2f s)" % (name, args.trials, time.time() - start))
+    print("all %d trials passed in %.2f s" % (args.trials * len(kinds), time.time() - total))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
