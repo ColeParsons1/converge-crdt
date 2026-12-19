@@ -17,6 +17,7 @@ import time
 
 from .gcounter import GCounter, PNCounter
 from .lww import LWWRegister
+from .mvregister import MVRegister
 from .orset import ORSet
 from .rga import RGA
 
@@ -30,6 +31,10 @@ def _pncounter_op(obj, rng):
 
 
 def _lww_op(obj, rng):
+    obj.set("v%d" % rng.randrange(1000))
+
+
+def _mvregister_op(obj, rng):
     obj.set("v%d" % rng.randrange(1000))
 
 
@@ -63,6 +68,8 @@ TYPES = {
     "pncounter": (PNCounter, _pncounter_op, lambda state: PNCounter.from_state("tmp", state)),
     "lww": (_lww_make, _lww_op,
             lambda state: LWWRegister("tmp", clock=lambda: 0).load_state(state)),
+    "mvregister": (MVRegister, _mvregister_op,
+                   lambda state: MVRegister.from_state("tmp", state)),
     "orset": (ORSet, _orset_op, lambda state: ORSet.from_state("tmp", state)),
     "rga": (RGA, _rga_op, lambda state: RGA.from_state("tmp", state)),
 }

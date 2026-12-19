@@ -61,7 +61,7 @@ repository (macOS, Python 3.9):
 
 ```
 $ python3 -m unittest discover
-Ran 33 tests in 7.882s   OK          # includes 1200 fuzz trials
+Ran 77 tests in 4.455s   OK          # includes 1200 fuzz trials
 
 $ python3 -m converge.fuzz --trials 200 --seed 1
 gcounter    200 trials converged  (0.09 s)
@@ -223,11 +223,12 @@ the converged state:
 ```
 $ python3 -m converge.bench
 type            ops/sec   merges/sec  state bytes
-gcounter         518630        59789           48
-pncounter        374381        31287          110
-lww              403586        62720           47
-orset            248623         1986         2305
-rga                4894           48       148584
+gcounter         467149        53162           48
+pncounter        381363        31149          110
+lww              371315        62125           47
+mvregister       148361        26899          157
+orset            261488         2113         2305
+rga                5661           53       148584
 ```
 
 (Before the OR-Set switched from tombstones to a causal context the same
@@ -272,7 +273,7 @@ c = RGA.from_state("c", json.loads(wire))
 ```
 $ python3 -m unittest discover -s tests -v
 ...
-Ran 33 tests in 7.9s
+Ran 77 tests in 4.455s
 
 OK
 ```
@@ -285,8 +286,13 @@ observed-remove semantics; RGA local editing, 5000-character documents,
 concurrent same-position inserts, non-interleaving of concurrent runs,
 delete/insert races and 25-seed multi-replica convergence; the fuzzer as
 a test (200 trials for each of six types, well under 30 s), fuzzer
-determinism, a check that the fuzzer actually catches a broken merge, and
-the demo converging.
+determinism, mutation tests that the fuzzer kills (one or more broken
+variants per type), duplicate/stale delivery and replica churn, long-run
+mode with failure log and replay, input validation for every type,
+OR-Set causal-context compaction and legacy-state loading, the
+MV-Register's conflict semantics, version-vector lattice laws, stable RGA
+cursors, replica restore after a restart, the benchmark, and the demo
+converging.
 
 ## Roadmap
 
