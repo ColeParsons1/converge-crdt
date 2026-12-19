@@ -84,6 +84,18 @@ def rga_resurrect(self, other):
     return self
 
 
+def rga_oldest_sibling_first(self):
+    """Converges, but walks siblings oldest-first, so a local insert lands
+    after earlier text typed at the same spot instead of at the cursor."""
+    order = []
+    stack = list(reversed(self.children.get((0, ""), ())))
+    while stack:
+        nid = stack.pop()
+        order.append(nid)
+        stack.extend(reversed(self.children.get(nid, ())))
+    return order
+
+
 MUTANTS = [
     ("gcounter", GCounter, "merge", gcounter_overwrite),
     ("gcounter", GCounter, "merge", gcounter_sum),
@@ -93,6 +105,7 @@ MUTANTS = [
     ("orset", ORSet, "merge", orset_replace_entries),
     ("rga", RGA, "merge", rga_ignore_deletes),
     ("rga", RGA, "merge", rga_resurrect),
+    ("rga", RGA, "_walk", rga_oldest_sibling_first),
 ]
 
 

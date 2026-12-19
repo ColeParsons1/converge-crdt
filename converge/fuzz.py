@@ -12,8 +12,9 @@ random order and assert that
    order yields that same value (merge order does not matter), and
 3. a type-specific semantic oracle holds (counter totals, LWW picks the
    write with the greatest timestamp, RGA keeps exactly the inserted
-   characters that were never deleted, OR-Set holds exactly the elements
-   with an add tag that no remove observed).
+   characters that were never deleted and places every typed run between
+   the neighbours its typist saw, OR-Set holds exactly the elements with
+   an add tag that no remove observed).
 
 Run from the command line:  ``python3 -m converge.fuzz --trials 200``
 """
@@ -195,6 +196,7 @@ class RGAKind(_Kind):
         super().__init__(rng)
         self.inserted = {}
         self.deleted = set()
+        self.placements = []   # (left id, new ids, right id) seen at insert time
 
     def make(self, rid):
         return RGA(rid)
@@ -208,7 +210,12 @@ class RGAKind(_Kind):
         else:
             text = "".join(self.rng.choice(ALPHABET)
                            for _ in range(self.rng.randint(1, 4)))
-            ids = obj.insert(self.rng.randint(0, n), text)
+            index = self.rng.randint(0, n)
+            vis = obj.visible_ids()
+            left = vis[index - 1] if index else None
+            right = vis[index] if index < n else None
+            ids = obj.insert(index, text)
+            self.placements.append((left, ids, right))
             for nid, ch in zip(ids, text):
                 self.inserted[nid] = ch
 
@@ -228,6 +235,22 @@ class RGAKind(_Kind):
         if sorted(value) != sorted(ch for nid, ch in self.inserted.items()
                                    if nid not in self.deleted):
             raise ConvergenceError("rga characters differ from surviving inserts")
+
+    def check_replica(self, obj):
+        """Intention preservation: every run of typed characters must end
+        up between the two characters the typist saw on either side of the
+        cursor, however much was inserted concurrently."""
+        position = {nid: i for i, nid in enumerate(obj._walk())}
+        for left, ids, right in self.placements:
+            spots = [position[nid] for nid in ids]
+            if spots != sorted(spots):
+                raise ConvergenceError("rga run %r was reordered" % (ids,))
+            if left is not None and position[left] > spots[0]:
+                raise ConvergenceError("rga run %r ended up before its left "
+                                       "neighbour %r" % (ids, left))
+            if right is not None and position[right] < spots[-1]:
+                raise ConvergenceError("rga run %r ended up after its right "
+                                       "neighbour %r" % (ids, right))
 
 
 KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RGAKind)}
@@ -314,6 +337,8 @@ def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1, churn=0.0
         raise ConvergenceError("%s seed %d: fold order changed result" % (kind_name, seed))
 
     kind.oracle(views[0])
+    if hasattr(kind, "check_replica"):
+        kind.check_replica(reps[hub])
     return views[0]
 
 

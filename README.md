@@ -46,7 +46,8 @@ OR-Set, RGA):
    fold order does not matter, and that a type-specific semantic oracle
    holds (counter totals sum every increment; LWW keeps the greatest HLC
    timestamp; RGA text is exactly the inserted-but-never-deleted
-   characters; the OR-Set holds exactly the elements with an add tag that
+   characters, each typed run placed between the neighbours its typist
+   saw; the OR-Set holds exactly the elements with an add tag that
    no remove observed).
 
 A failure raises `ConvergenceError` naming the type and seed, so any
@@ -75,9 +76,10 @@ That is roughly 12,000 operations per type per run across 3–5 replicas,
 with half the state transfers passing through JSON serialization. To date
 the fuzzer has found no convergence bug in the shipped types — the suite
 instead proves the fuzzer's teeth with mutation tests
-(`tests/test_mutations.py`): eight deliberately broken merges, at least
+(`tests/test_mutations.py`): nine deliberately broken CRDTs, at least
 one per type (non-commutative, non-idempotent, lossy, wrong order,
-resurrecting deletes), each of which must raise `ConvergenceError`. Writing
+resurrecting deletes, an RGA that converges but walks siblings
+oldest-first), each of which must raise `ConvergenceError`. Writing
 them exposed a weak oracle: an OR-Set merge that replaced tags instead of
 unioning them converged to the *same wrong set* everywhere and passed,
 until the oracle was tightened to exact add-wins membership.
@@ -174,8 +176,11 @@ all 250 trials passed in 8.32 s
  Oracles checked after convergence: counter
 value equals the sum of all increments; the LWW register holds the write
 with the greatest HLC timestamp; the RGA text holds exactly the inserted
-characters that were never deleted; the OR-Set holds exactly the
-elements that have an add tag no remove observed (add-wins). A failure raises `ConvergenceError` naming the type and seed.
+characters that were never deleted, and every run of typed characters
+sits between the two characters its typist saw on either side of the
+cursor (intention preservation, checked on the full walk including
+tombstones); the OR-Set holds exactly the elements that have an add tag
+no remove observed (add-wins). A failure raises `ConvergenceError` naming the type and seed.
 
 ## Library use
 
@@ -232,9 +237,6 @@ types:
 - **scale the fuzz**: 5+ replicas in every trial, thousands of ops per
   trial, and a long-run mode (overnight, millions of total ops) with a
   seed-stamped failure log
-- **an RGA ordering oracle**: the text oracle checks which characters
-  survive, not their order, so a mutant that flips sibling order still
-  converges and passes
 - **state-size and ops/sec benchmarks** tracked per type, so a semantics
   fix that costs convergence-checking speed is visible
 - delta-state CRDTs (ship only what changed) and op-based RGA with causal
