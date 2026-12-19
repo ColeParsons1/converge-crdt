@@ -1,4 +1,5 @@
 import random
+import time
 import unittest
 
 from converge.rga import RGA
@@ -137,6 +138,41 @@ class TestRGAValidation(unittest.TestCase):
         del state["nodes"][0]  # drop "a": "b" now points at a missing node
         with self.assertRaises(ValueError):
             RGA.from_state("b", state)
+
+
+class TestRGACachedOrder(unittest.TestCase):
+    def test_patched_order_matches_a_fresh_walk(self):
+        rng = random.Random(5)
+        reps = [RGA("r%d" % i) for i in range(3)]
+        for step in range(600):
+            r = rng.choice(reps)
+            n = len(r)
+            if n and rng.random() < 0.3:
+                r.delete(rng.randrange(n), 1)
+            elif rng.random() < 0.15:
+                r.merge(rng.choice(reps))
+            else:
+                r.insert(rng.randint(0, n), rng.choice(["a", "bc", "def"]))
+            fresh = [nid for nid in r._walk() if not r.nodes[nid][2]]
+            self.assertEqual(r.visible_ids(), fresh, "step %d" % step)
+
+    def test_visible_ids_returns_a_copy(self):
+        r = RGA("a")
+        r.append("abc")
+        ids = r.visible_ids()
+        ids.clear()
+        self.assertEqual(r.text(), "abc")
+
+    def test_typing_five_thousand_chars_is_fast(self):
+        rng = random.Random(1)
+        r = RGA("a")
+        start = time.perf_counter()
+        for i in range(5000):
+            r.insert(rng.randint(0, len(r)), "x")
+            if i % 5 == 4:
+                r.delete(rng.randrange(len(r)))
+        self.assertEqual(len(r), 4000)
+        self.assertLess(time.perf_counter() - start, 2.0)  # was ~8 s
 
 
 if __name__ == "__main__":

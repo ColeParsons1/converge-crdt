@@ -50,17 +50,22 @@ class RGA:
                 stack.extend(kids)
         return order
 
-    def visible_ids(self):
+    def _visible(self):
+        """The cached visible id list (internal; callers must not mutate)."""
         if self._cache is None:
             self._cache = [nid for nid in self._walk() if not self.nodes[nid][2]]
         return self._cache
 
+    def visible_ids(self):
+        """Ids of the visible characters in document order (a copy)."""
+        return list(self._visible())
+
     def text(self):
         nodes = self.nodes
-        return "".join(nodes[nid][1] for nid in self.visible_ids())
+        return "".join(nodes[nid][1] for nid in self._visible())
 
     def __len__(self):
-        return len(self.visible_ids())
+        return len(self._visible())
 
     def __str__(self):
         return self.text()
@@ -96,7 +101,7 @@ class RGA:
         _check_int("index", index)
         if not isinstance(chars, str):
             raise TypeError("chars must be str, got %s" % type(chars).__name__)
-        vis = self.visible_ids()
+        vis = self._visible()
         if not 0 <= index <= len(vis):
             raise IndexError("insert position %d out of range 0..%d"
                              % (index, len(vis)))
@@ -108,6 +113,11 @@ class RGA:
             self._attach(nid, origin, ch, False)
             new_ids.append(nid)
             origin = nid
+        # A local insert has the largest id this replica has seen, so it is
+        # its origin's first child in the walk: it lands exactly at visible
+        # ``index``.  Patch the cached order instead of re-walking the tree.
+        vis[index:index] = new_ids
+        self._cache = vis
         return new_ids
 
     def append(self, chars):
@@ -119,14 +129,15 @@ class RGA:
         _check_int("count", count)
         if count < 0:
             raise ValueError("count must be >= 0, got %d" % count)
-        vis = self.visible_ids()
+        vis = self._visible()
         if index < 0 or index + count > len(vis):
             raise IndexError("delete range %d..%d out of bounds 0..%d"
                              % (index, index + count, len(vis)))
         doomed = vis[index:index + count]
         for nid in doomed:
             self.nodes[nid][2] = True
-        self._cache = None
+        del vis[index:index + count]  # cached order stays valid
+        self._cache = vis
         return doomed
 
     # ------------------------------------------------------------------
