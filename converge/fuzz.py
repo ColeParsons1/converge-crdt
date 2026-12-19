@@ -212,11 +212,15 @@ KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RG
 
 # ----------------------------------------------------------------------
 
-def run_trial(kind_name, seed, ops=60):
-    """One trial; returns the converged observable value or raises."""
+def run_trial(kind_name, seed, ops=60, replicas=(3, 5)):
+    """One trial; returns the converged observable value or raises.
+
+    ``replicas`` is the ``(min, max)`` replica count; each trial picks one
+    at random from that range.
+    """
     rng = random.Random(seed)
     kind = KINDS[kind_name](rng)
-    n = rng.randint(3, 5)
+    n = rng.randint(*replicas)
     rids = ["r%d" % i for i in range(n)]
     reps = [kind.make(rid) for rid in rids]
 
@@ -260,26 +264,55 @@ def run_trial(kind_name, seed, ops=60):
     return views[0]
 
 
-def run_fuzz(kind_name, trials=200, seed=0, ops=60):
+def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5)):
     """Run ``trials`` trials; returns number passed (raises on failure)."""
     for t in range(trials):
-        run_trial(kind_name, seed * 100003 + t, ops=ops)
+        run_trial(kind_name, seed * 100003 + t, ops=ops, replicas=replicas)
     return trials
+
+
+def _count(minimum):
+    def parse(text):
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError("expected an integer, got %r" % text)
+        if value < minimum:
+            raise argparse.ArgumentTypeError("must be at least %d, got %d" % (minimum, value))
+        return value
+    return parse
+
+
+def _replica_range(text):
+    """``N`` or ``MIN-MAX`` with 2 <= MIN <= MAX."""
+    lo, _, hi = text.partition("-")
+    try:
+        lo = int(lo)
+        hi = int(hi) if hi else lo
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected N or MIN-MAX, got %r" % text)
+    if lo < 2 or hi < lo:
+        raise argparse.ArgumentTypeError(
+            "need 2 <= MIN <= MAX replicas, got %r" % text)
+    return lo, hi
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python3 -m converge.fuzz",
                                 description="CRDT convergence fuzzer")
-    p.add_argument("--trials", type=int, default=200)
+    p.add_argument("--trials", type=_count(1), default=200)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--ops", type=int, default=60)
+    p.add_argument("--ops", type=_count(0), default=60,
+                   help="operations and transfers per trial (default 60)")
+    p.add_argument("--replicas", type=_replica_range, default=(3, 5),
+                   metavar="N|MIN-MAX", help="replicas per trial (default 3-5)")
     p.add_argument("--kind", choices=sorted(KINDS), action="append")
     args = p.parse_args(argv)
     kinds = args.kind or list(KINDS)
     total = time.time()
     for name in kinds:
         start = time.time()
-        run_fuzz(name, args.trials, args.seed, args.ops)
+        run_fuzz(name, args.trials, args.seed, args.ops, args.replicas)
         print("%-10s %4d trials converged  (%.2f s)" % (name, args.trials, time.time() - start))
     print("all %d trials passed in %.2f s" % (args.trials * len(kinds), time.time() - total))
     return 0

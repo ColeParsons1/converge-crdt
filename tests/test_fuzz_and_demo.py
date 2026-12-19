@@ -34,6 +34,44 @@ class TestFuzz(unittest.TestCase):
             LWWRegister.merge = original
 
 
+class TestFuzzOptions(unittest.TestCase):
+    def test_replica_range_is_respected(self):
+        seen = set()
+        original = fuzz.GCounterKind.make
+
+        def spy(kind, rid):
+            seen.add(rid)
+            return original(kind, rid)
+
+        fuzz.GCounterKind.make = spy
+        try:
+            fuzz.run_fuzz("gcounter", trials=20, seed=4, replicas=(7, 7))
+        finally:
+            fuzz.GCounterKind.make = original
+        self.assertEqual(seen, {"r%d" % i for i in range(7)} | {"fresh"})
+
+    def test_large_trials_converge_for_every_type(self):
+        for kind in sorted(fuzz.KINDS):
+            with self.subTest(kind=kind):
+                fuzz.run_fuzz(kind, trials=3, seed=8, ops=400, replicas=(6, 8))
+
+    def test_cli_rejects_bad_numbers(self):
+        import contextlib
+        for argv in (["--trials", "0"], ["--ops", "-1"], ["--replicas", "1"],
+                     ["--replicas", "5-3"], ["--replicas", "x"]):
+            with self.assertRaises(SystemExit) as ctx, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                fuzz.main(argv)
+            self.assertEqual(ctx.exception.code, 2, argv)
+
+    def test_cli_runs_with_replica_range(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = fuzz.main(["--trials", "5", "--replicas", "6-8", "--kind", "orset"])
+        self.assertEqual(code, 0)
+        self.assertIn("orset         5 trials converged", buf.getvalue())
+
+
 class TestReplicaAndDemo(unittest.TestCase):
     def test_snapshot_transport_converges_all_types(self):
         a, b = Replica("a", clock=lambda: 10), Replica("b", clock=lambda: 20)

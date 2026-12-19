@@ -151,7 +151,19 @@ all 1000 trials passed in 1.50 s
 ```
 
 Options: `--trials N`, `--seed S`, `--ops K` (operations per trial),
-`--kind rga` (repeatable). Oracles checked after convergence: counter
+`--replicas N` or `--replicas MIN-MAX` (default 3-5), `--kind rga`
+(repeatable). Bigger trials, 500 ops across 6-8 replicas:
+
+```
+$ python3 -m converge.fuzz --trials 50 --ops 500 --replicas 6-8 --seed 3
+gcounter     50 trials converged  (0.10 s)
+pncounter    50 trials converged  (0.16 s)
+lww          50 trials converged  (0.14 s)
+orset        50 trials converged  (1.00 s)
+rga          50 trials converged  (6.92 s)
+all 250 trials passed in 8.32 s
+```
+ Oracles checked after convergence: counter
 value equals the sum of all increments; the LWW register holds the write
 with the greatest HLC timestamp; the RGA text holds exactly the inserted
 characters that were never deleted; the OR-Set holds only elements that
