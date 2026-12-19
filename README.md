@@ -94,6 +94,7 @@ until the oracle was tightened to exact add-wins membership.
 | `converge/rga.py` | `RGA` | character-level Replicated Growable Array: ids `(lamport, replica)`, origin tree walked newest-sibling-first, tombstone deletes, iterative walk (no recursion limit); local inserts/deletes patch a cached visible order instead of re-walking (5,000 typed chars + 1,000 deletes: 8.1 s -> 0.03 s) |
 | `converge/replica.py` | `Replica` | one of each CRDT, with JSON `snapshot()` / `receive()` transport |
 | `converge/fuzz.py` | fuzzer | random ops on 3–5 replicas, partial gossip (half through JSON state), randomized anti-entropy, fold-order check, per-type oracles |
+| `converge/bench.py` | benchmark | per-type local ops/sec, merges/sec with JSON transport, converged state size |
 | `converge/demo.py` | demo | three replicas editing a shared document across a partition |
 
 Every type exposes `merge(other)`, `to_state()` and a `from_state(...)` /
@@ -203,6 +204,26 @@ On a failure the output looks like `FAILED: lww seed 200006: ...`
 followed by `replay: python3 -m converge.fuzz --replay lww:200006 --ops 60
 --replicas 3-5`, and the command exits with status 1.
 
+## Benchmark
+
+`python3 -m converge.bench` gives every type the same seeded workload:
+three replicas take turns applying 5,000 local operations, and every
+10th step one replica merges another's JSON-serialized state. It reports
+local ops/sec, merges/sec (including the JSON round trip) and the size of
+the converged state:
+
+```
+$ python3 -m converge.bench
+type            ops/sec   merges/sec  state bytes
+gcounter         528123        70867           48
+pncounter        428195        40917          110
+lww              458030        75942           47
+orset            184187          185        46993
+rga                4634           44       148584
+```
+
+Options: `--ops N`, `--seed S`, `--kind TYPE` (repeatable).
+
 ## Library use
 
 ```python
@@ -255,8 +276,6 @@ the demo converging.
 Future work is dominated by making the fuzzer hit harder, not by new
 types:
 
-- **state-size and ops/sec benchmarks** tracked per type, so a semantics
-  fix that costs convergence-checking speed is visible
 - delta-state CRDTs (ship only what changed) and op-based RGA with causal
   delivery buffers
 - tombstone garbage collection once all replicas have acknowledged a delete
