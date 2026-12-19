@@ -12,7 +12,8 @@ random order and assert that
    order yields that same value (merge order does not matter), and
 3. a type-specific semantic oracle holds (counter totals, LWW picks the
    write with the greatest timestamp, RGA keeps exactly the inserted
-   characters that were never deleted, OR-Set only holds added elements).
+   characters that were never deleted, OR-Set holds exactly the elements
+   with an add tag that no remove observed).
 
 Run from the command line:  ``python3 -m converge.fuzz --trials 200``
 """
@@ -155,7 +156,8 @@ class ORSetKind(_Kind):
 
     def __init__(self, rng):
         super().__init__(rng)
-        self.added = set()
+        self.tags = {}         # every add tag ever issued -> element
+        self.removed = set()   # every tag some replica observed and removed
 
     def make(self, rid):
         return ORSet(rid)
@@ -163,10 +165,9 @@ class ORSetKind(_Kind):
     def op(self, obj):
         element = self.rng.choice("uvwxyz")
         if self.rng.random() < 0.55 or element not in obj:
-            obj.add(element)
-            self.added.add(element)
+            self.tags[obj.add(element)] = element
         else:
-            obj.remove(element)
+            self.removed |= obj.remove(element)
 
     def view(self, obj):
         return tuple(obj.elements())
@@ -178,8 +179,13 @@ class ORSetKind(_Kind):
         return ORSet.from_state(obj.replica_id, obj.to_state())
 
     def oracle(self, value):
-        if not set(value) <= self.added:
-            raise ConvergenceError("orset holds never-added %r" % (value,))
+        # add-wins: an element is present iff one of its add tags was never
+        # observed by a remove
+        expected = tuple(sorted({e for tag, e in self.tags.items()
+                                 if tag not in self.removed}, key=repr))
+        if value != expected:
+            raise ConvergenceError("orset converged to %r, add-wins semantics give %r"
+                                   % (value, expected))
 
 
 class RGAKind(_Kind):
