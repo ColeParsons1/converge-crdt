@@ -78,6 +78,9 @@ class GCounterKind(_Kind):
     def transport(self, obj):
         return GCounter.from_state("tmp", obj.to_state())
 
+    def restore(self, obj):
+        return GCounter.from_state(obj.replica_id, obj.to_state())
+
     def oracle(self, value):
         if value != sum(self.log):
             raise ConvergenceError("gcounter %d != total increments %d"
@@ -100,6 +103,9 @@ class PNCounterKind(_Kind):
 
     def transport(self, obj):
         return PNCounter.from_state("tmp", obj.to_state())
+
+    def restore(self, obj):
+        return PNCounter.from_state(obj.replica_id, obj.to_state())
 
     def oracle(self, value):
         if value != sum(self.log):
@@ -132,6 +138,10 @@ class LWWKind(_Kind):
     def transport(self, obj):
         return LWWRegister("tmp", clock=lambda: 0).load_state(obj.to_state())
 
+    def restore(self, obj):
+        # a restarted process gets a fresh HLC on the same physical clock
+        return LWWRegister(obj.replica_id, clock=obj.hlc.clock).load_state(obj.to_state())
+
     def oracle(self, value):
         if self.log:
             best = max(self.log)
@@ -163,6 +173,9 @@ class ORSetKind(_Kind):
 
     def transport(self, obj):
         return ORSet.from_state("tmp", obj.to_state())
+
+    def restore(self, obj):
+        return ORSet.from_state(obj.replica_id, obj.to_state())
 
     def oracle(self, value):
         if not set(value) <= self.added:
@@ -199,6 +212,9 @@ class RGAKind(_Kind):
     def transport(self, obj):
         return RGA.from_state("tmp", obj.to_state())
 
+    def restore(self, obj):
+        return RGA.from_state(obj.replica_id, obj.to_state())
+
     def oracle(self, value):
         expected = len(self.inserted) - len(self.deleted)
         if len(value) != expected:
@@ -213,12 +229,16 @@ KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RG
 
 # ----------------------------------------------------------------------
 
-def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1):
+def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1, churn=0.05):
     """One trial; returns the converged observable value or raises.
 
     ``replicas`` is the ``(min, max)`` replica count; each trial picks one
     at random from that range.  ``redeliver`` is the share of steps that
     replay a previously sent snapshot (stale and duplicate delivery).
+    ``churn`` is the share of steps where a replica crashes and restarts
+    from its persisted state, or leaves (after handing its state to a
+    peer) and is replaced by a brand-new replica that bootstraps from
+    another peer.
     """
     rng = random.Random(seed)
     kind = KINDS[kind_name](rng)
@@ -227,9 +247,27 @@ def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1):
     reps = [kind.make(rid) for rid in rids]
 
     sent = []  # every serialized message so far: the network may replay any
+    joined = 0
     for _ in range(ops):
         if hasattr(kind, "tick"):
             kind.tick()
+        roll = rng.random()
+        if roll < churn:
+            i = rng.randrange(n)
+            if rng.random() < 0.5:
+                # crash + restart: in-memory objects are gone; only the
+                # durable (serialized) state survives
+                reps[i] = kind.restore(reps[i])
+            else:
+                # graceful leave, then a newcomer joins under a fresh id
+                peer = rng.choice([j for j in range(n) if j != i])
+                reps[peer].merge(kind.transport(reps[i]))
+                joined += 1
+                newcomer = kind.make("j%d" % joined)
+                newcomer.merge(kind.transport(rng.choice(
+                    [reps[j] for j in range(n) if j != i])))
+                reps[i] = newcomer
+            continue
         roll = rng.random()
         if roll < 0.6:
             kind.op(rng.choice(reps))
@@ -273,11 +311,21 @@ def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1):
     return views[0]
 
 
-def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5), redeliver=0.1):
+def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5), redeliver=0.1,
+             churn=0.05):
     """Run ``trials`` trials; returns number passed (raises on failure)."""
     for t in range(trials):
-        run_trial(kind_name, seed * 100003 + t, ops=ops, replicas=replicas,
-                  redeliver=redeliver)
+        trial_seed = seed * 100003 + t
+        try:
+            run_trial(kind_name, trial_seed, ops=ops, replicas=replicas,
+                      redeliver=redeliver, churn=churn)
+        except ConvergenceError:
+            raise
+        except Exception as exc:
+            # a CRDT that raises mid-trial (e.g. on a state it produced
+            # itself) is as broken as one that diverges; keep the seed
+            raise ConvergenceError("%s seed %d crashed: %s: %s"
+                                   % (kind_name, trial_seed, type(exc).__name__, exc)) from exc
     return trials
 
 

@@ -48,7 +48,8 @@ class TestFuzzOptions(unittest.TestCase):
             fuzz.run_fuzz("gcounter", trials=20, seed=4, replicas=(7, 7))
         finally:
             fuzz.GCounterKind.make = original
-        self.assertEqual(seen, {"r%d" % i for i in range(7)} | {"fresh"})
+        original_ids = {rid for rid in seen if not rid.startswith("j")}  # j* = joiners
+        self.assertEqual(original_ids, {"r%d" % i for i in range(7)} | {"fresh"})
 
     def test_large_trials_converge_for_every_type(self):
         for kind in sorted(fuzz.KINDS):
@@ -76,6 +77,28 @@ class TestFuzzOptions(unittest.TestCase):
                 fuzz.run_fuzz("gcounter", trials=20, seed=2)
         finally:
             GCounter.merge = original
+
+    def test_heavy_churn_converges_for_every_type(self):
+        for kind in sorted(fuzz.KINDS):
+            with self.subTest(kind=kind):
+                fuzz.run_fuzz(kind, trials=30, seed=12, churn=0.2)
+
+    def test_churn_catches_a_restart_that_forgets_the_clock(self):
+        from converge.rga import RGA
+        original = RGA.from_state.__func__
+
+        def amnesiac(cls, replica_id, state):
+            r = original(cls, replica_id, state)
+            r.clock = 0  # restarted replica reuses ids it already issued
+            return r
+
+        RGA.from_state = classmethod(amnesiac)
+        try:
+            with self.assertRaises(fuzz.ConvergenceError) as ctx:
+                fuzz.run_fuzz("rga", trials=60, seed=3, churn=0.2)
+            self.assertIn("seed", str(ctx.exception))
+        finally:
+            RGA.from_state = classmethod(original)
 
     def test_cli_rejects_bad_numbers(self):
         import contextlib

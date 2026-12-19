@@ -36,7 +36,10 @@ OR-Set, RGA):
    transfers — some direct merges, some round-tripped through the
    JSON-able state form to simulate a network hop — while the "network"
    reorders who hears what and replays earlier messages (10% of steps
-   deliver an old, possibly stale or already-merged snapshot),
+   deliver an old, possibly stale or already-merged snapshot), and
+   replicas churn (5% of steps: a crash that restarts from serialized
+   state, or a graceful leave replaced by a new replica id that
+   starts from a peer's state),
 3. run a full anti-entropy pass in a random order, then fold all final
    states into a fresh replica in a *different* random order,
 4. assert all replicas expose the identical observable value, that the
@@ -46,7 +49,8 @@ OR-Set, RGA):
    characters; the OR-Set holds only elements added).
 
 A failure raises `ConvergenceError` naming the type and seed, so any
-break is exactly reproducible.
+break is exactly reproducible; an exception thrown by a CRDT mid-trial is
+reported the same way.
 
 **Scored by** `python3 -m unittest discover` (the fuzzer runs inside the
 suite as `test_200_trials_per_type_converge`, 200 trials per type, fixed
@@ -59,11 +63,11 @@ Ran 33 tests in 7.882s   OK          # includes 1000 fuzz trials
 
 $ python3 -m converge.fuzz --trials 200 --seed 1
 gcounter    200 trials converged  (0.08 s)
-pncounter   200 trials converged  (0.13 s)
-lww         200 trials converged  (0.12 s)
-orset       200 trials converged  (0.24 s)
-rga         200 trials converged  (0.93 s)
-all 1000 trials passed in 1.50 s
+pncounter   200 trials converged  (0.12 s)
+lww         200 trials converged  (0.10 s)
+orset       200 trials converged  (0.22 s)
+rga         200 trials converged  (1.08 s)
+all 1000 trials passed in 1.60 s
 ```
 
 That is roughly 12,000 operations per type per run across 3–5 replicas,
@@ -144,11 +148,11 @@ converged: yes
 ```
 $ python3 -m converge.fuzz --trials 200 --seed 1
 gcounter    200 trials converged  (0.08 s)
-pncounter   200 trials converged  (0.13 s)
-lww         200 trials converged  (0.12 s)
-orset       200 trials converged  (0.24 s)
-rga         200 trials converged  (0.93 s)
-all 1000 trials passed in 1.50 s
+pncounter   200 trials converged  (0.12 s)
+lww         200 trials converged  (0.10 s)
+orset       200 trials converged  (0.22 s)
+rga         200 trials converged  (1.08 s)
+all 1000 trials passed in 1.60 s
 ```
 
 Options: `--trials N`, `--seed S`, `--ops K` (operations per trial),
@@ -225,8 +229,6 @@ types:
 - **scale the fuzz**: 5+ replicas in every trial, thousands of ops per
   trial, and a long-run mode (overnight, millions of total ops) with a
   seed-stamped failure log
-- **replica churn in-trial**: replicas crashing and rejoining mid-trial
-  (duplicate and stale replayed state is already fuzzed)
 - **mutation testing across all five types**: today one deliberately
   broken merge must be caught; extend so each merge-semantics property
   (commutativity, associativity, idempotence) has its own kill test
