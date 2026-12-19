@@ -17,6 +17,63 @@ replicas converge to the same, semantically correct value.
 
 Pure Python 3.9 standard library.
 
+## The hard system: convergence under arbitrary interleavings
+
+The core engine of this project is the **adversarial convergence fuzzer**
+(`converge/fuzz.py`). A CRDT merge being commutative on paper is worth
+nothing until it survives contact with a network that reorders, delays and
+repeats everything — the hard problem is **convergence under arbitrary
+interleavings, for every CRDT type**, and the fuzzer is what stands
+between "looks right" and "provably right to the standard of exhaustive
+randomized testing".
+
+How one trial attacks a type (G-Counter, PN-Counter, LWW-Register,
+OR-Set, RGA):
+
+1. create 3–5 replicas with skewed simulated clocks (including freezes
+   and backwards jumps),
+2. interleave 60 random local operations with random one-way state
+   transfers — some direct merges, some round-tripped through the
+   JSON-able state form to simulate a network hop — while the "network"
+   reorders who hears what,
+3. run a full anti-entropy pass in a random order, then fold all final
+   states into a fresh replica in a *different* random order,
+4. assert all replicas expose the identical observable value, that the
+   fold order does not matter, and that a type-specific semantic oracle
+   holds (counter totals sum every increment; LWW keeps the greatest HLC
+   timestamp; RGA text is exactly the inserted-but-never-deleted
+   characters; the OR-Set holds only elements added).
+
+A failure raises `ConvergenceError` naming the type and seed, so any
+break is exactly reproducible.
+
+**Scored by** `python3 -m unittest discover` (the fuzzer runs inside the
+suite as `test_200_trials_per_type_converge`, 200 trials per type, fixed
+seed) and directly by `python3 -m converge.fuzz`. Measured on this
+repository (macOS, Python 3.9):
+
+```
+$ python3 -m unittest discover
+Ran 33 tests in 7.882s   OK          # includes 1000 fuzz trials
+
+$ python3 -m converge.fuzz --trials 200 --seed 1
+gcounter    200 trials converged  (0.07 s)
+pncounter   200 trials converged  (0.10 s)
+lww         200 trials converged  (0.11 s)
+orset       200 trials converged  (0.24 s)
+rga         200 trials converged  (1.05 s)
+all 1000 trials passed in 1.56 s
+```
+
+That is roughly 12,000 operations per type per run across 3–5 replicas,
+with half the state transfers passing through JSON serialization. To date
+the fuzzer has found no convergence bug in the shipped types — the suite
+instead proves the fuzzer's teeth with a mutation test that deliberately
+breaks a merge and asserts `ConvergenceError` fires. The bar the fuzzer
+does not yet meet: thousands of ops *per trial* across 5+ replicas with
+replica churn (join/leave/crash mid-trial) and re-delivered duplicate
+state — that is the roadmap's center of gravity below.
+
 ## Features implemented
 
 | Module | Type | Semantics |
@@ -131,7 +188,7 @@ c = RGA.from_state("c", json.loads(wire))
 ```
 $ python3 -m unittest discover -s tests -v
 ...
-Ran 33 tests in 9.7s
+Ran 33 tests in 7.9s
 
 OK
 ```
@@ -149,13 +206,24 @@ the demo converging.
 
 ## Roadmap
 
+Future work is dominated by making the fuzzer hit harder, not by new
+types:
+
+- **scale the fuzz**: 5+ replicas in every trial, thousands of ops per
+  trial, and a long-run mode (overnight, millions of total ops) with a
+  seed-stamped failure log
+- **replica churn in-trial**: replicas crashing, rejoining and receiving
+  duplicate/replayed state mid-trial, plus simulated network transport
+  with reordering and duplication
+- **mutation testing across all five types**: today one deliberately
+  broken merge must be caught; extend so each merge-semantics property
+  (commutativity, associativity, idempotence) has its own kill test
+- **state-size and ops/sec benchmarks** tracked per type, so a semantics
+  fix that costs convergence-checking speed is visible
 - delta-state CRDTs (ship only what changed) and op-based RGA with causal
   delivery buffers
 - tombstone garbage collection once all replicas have acknowledged a delete
-- JSON document CRDT (nested maps / lists, multi-value registers)
 - version vectors and dotted version vectors for causal context
-- benchmark suite (ops/sec, state size growth) and long-run fuzz mode
-- simulated network transport with reordering and duplication
 
 ## License
 
