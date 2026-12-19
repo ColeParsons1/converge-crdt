@@ -98,5 +98,36 @@ class TestORSetElements(unittest.TestCase):
         self.assertEqual(len(s), 0)
 
 
+class TestORSetCompaction(unittest.TestCase):
+    def test_removed_tags_kept_only_as_tombstones(self):
+        a = ORSet("a")
+        for _ in range(5):
+            a.add("x")
+        a.remove("x")
+        self.assertEqual(a.entries, {})
+        self.assertEqual(len(a.tombstones), 5)
+
+    def test_stale_replica_cannot_resurrect_compacted_element(self):
+        a, stale = ORSet("a"), ORSet("b")
+        a.add("x")
+        stale.merge(a)          # stale copy still holds x's live tag
+        a.remove("x")
+        a.merge(stale)
+        self.assertNotIn("x", a)
+        self.assertEqual(a.entries, {})
+        stale.merge(a)
+        self.assertNotIn("x", stale)
+
+    def test_restart_does_not_reuse_tags_that_only_survive_as_tombstones(self):
+        import json
+        a = ORSet("a")
+        a.add("x")
+        a.remove("x")           # tag (a, 1) now lives only in tombstones
+        restarted = ORSet.from_state("a", json.loads(json.dumps(a.to_state())))
+        tag = restarted.add("y")
+        self.assertEqual(tag, ("a", 2))
+        self.assertIn("y", restarted)
+
+
 if __name__ == "__main__":
     unittest.main()
