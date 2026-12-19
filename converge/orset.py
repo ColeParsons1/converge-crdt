@@ -13,6 +13,23 @@ idempotent.
 """
 
 
+def _freeze(value):
+    """Undo JSON's tuple -> list conversion so elements stay hashable."""
+    if isinstance(value, list):
+        return tuple(_freeze(v) for v in value)
+    return value
+
+
+def _check_element(element):
+    """Elements must survive a JSON round trip unchanged."""
+    if isinstance(element, tuple):
+        for item in element:
+            _check_element(item)
+    elif not (element is None or isinstance(element, (str, int, float))):
+        raise TypeError("ORSet elements must be str, int, float, bool, None or "
+                        "tuples of those; got %s" % type(element).__name__)
+
+
 class ORSet:
     def __init__(self, replica_id):
         self.replica_id = replica_id
@@ -21,6 +38,7 @@ class ORSet:
         self.counter = 0
 
     def add(self, element):
+        _check_element(element)
         self.counter += 1
         tag = (self.replica_id, self.counter)
         self.entries.setdefault(element, set()).add(tag)
@@ -67,7 +85,7 @@ class ORSet:
     def from_state(cls, replica_id, state):
         s = cls(replica_id)
         for _, (element, tags) in state["entries"].items():
-            s.entries[element] = {tuple(t) for t in tags}
+            s.entries[_freeze(element)] = {tuple(t) for t in tags}
         s.tombstones = {tuple(t) for t in state["tombstones"]}
         s.counter = max([0] + [n for tags in s.entries.values()
                                for rid, n in tags if rid == replica_id])

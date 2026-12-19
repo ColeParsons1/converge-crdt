@@ -75,5 +75,28 @@ class TestORSet(unittest.TestCase):
         self.assertNotEqual(t1, t2)
 
 
+class TestORSetElements(unittest.TestCase):
+    def test_tuple_elements_survive_json_round_trip(self):
+        import json
+        a = ORSet("a")
+        a.add(("point", 1, 2))
+        a.add(("nested", ("x", None)))
+        a.add("plain")
+        b = ORSet.from_state("b", json.loads(json.dumps(a.to_state())))
+        self.assertIn(("point", 1, 2), b)
+        self.assertIn(("nested", ("x", None)), b)
+        self.assertEqual(b.elements(), a.elements())
+        b.remove(("point", 1, 2))
+        a.merge(b)
+        self.assertNotIn(("point", 1, 2), a)
+
+    def test_unserializable_elements_rejected(self):
+        s = ORSet("a")
+        for bad in ([1, 2], {"k": 1}, {1}, object(), ("ok", [1])):
+            with self.assertRaises(TypeError):
+                s.add(bad)
+        self.assertEqual(len(s), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
