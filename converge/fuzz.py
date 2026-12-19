@@ -33,7 +33,14 @@ ALPHABET = "abcdefghijklmnopqrstuvwxyz "
 
 
 class ConvergenceError(AssertionError):
-    pass
+    """A trial diverged, broke an oracle, or crashed.
+
+    ``run_fuzz`` fills in ``kind`` and ``seed`` (the exact trial seed) so
+    the failure can be replayed with ``--replay KIND:SEED``.
+    """
+
+    kind = None
+    seed = None
 
 
 class SimClock:
@@ -350,13 +357,16 @@ def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5), redeliver=0
         try:
             run_trial(kind_name, trial_seed, ops=ops, replicas=replicas,
                       redeliver=redeliver, churn=churn)
-        except ConvergenceError:
+        except ConvergenceError as exc:
+            exc.kind, exc.seed = kind_name, trial_seed
             raise
         except Exception as exc:
             # a CRDT that raises mid-trial (e.g. on a state it produced
             # itself) is as broken as one that diverges; keep the seed
-            raise ConvergenceError("%s seed %d crashed: %s: %s"
-                                   % (kind_name, trial_seed, type(exc).__name__, exc)) from exc
+            err = ConvergenceError("%s seed %d crashed: %s: %s"
+                                   % (kind_name, trial_seed, type(exc).__name__, exc))
+            err.kind, err.seed = kind_name, trial_seed
+            raise err from exc
     return trials
 
 
@@ -386,6 +396,28 @@ def _replica_range(text):
     return lo, hi
 
 
+def _replay_target(text):
+    kind, _, seed = text.partition(":")
+    if kind not in KINDS:
+        raise argparse.ArgumentTypeError("unknown kind %r (choose from %s)"
+                                         % (kind, ", ".join(sorted(KINDS))))
+    try:
+        return kind, int(seed)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected KIND:SEED, got %r" % text)
+
+
+def _report_failure(exc, args, log_path):
+    replay = "python3 -m converge.fuzz --replay %s:%d --ops %d --replicas %d-%d" % (
+        exc.kind, exc.seed, args.ops, args.replicas[0], args.replicas[1])
+    print("FAILED: %s seed %d: %s" % (exc.kind, exc.seed, exc))
+    print("replay: %s" % replay)
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%d\t%s\t%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                              exc.kind, exc.seed, exc, replay))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python3 -m converge.fuzz",
                                 description="CRDT convergence fuzzer")
@@ -396,14 +428,55 @@ def main(argv=None):
     p.add_argument("--replicas", type=_replica_range, default=(3, 5),
                    metavar="N|MIN-MAX", help="replicas per trial (default 3-5)")
     p.add_argument("--kind", choices=sorted(KINDS), action="append")
+    p.add_argument("--duration", type=float, metavar="SECONDS",
+                   help="long-run mode: keep running fresh seed batches until "
+                        "this many seconds have passed")
+    p.add_argument("--failure-log", metavar="FILE",
+                   help="append each failure and its replay command to FILE")
+    p.add_argument("--replay", type=_replay_target, metavar="KIND:SEED",
+                   help="re-run exactly one trial reported by a failure")
     args = p.parse_args(argv)
+    if args.duration is not None and args.duration <= 0:
+        p.error("--duration must be positive")
     kinds = args.kind or list(KINDS)
-    total = time.time()
+    try:
+        if args.replay:
+            kind, seed = args.replay
+            value = run_trial(kind, seed, ops=args.ops, replicas=args.replicas)
+            print("%s seed %d converged to %r" % (kind, seed, value))
+            return 0
+        if args.duration is not None:
+            return _long_run(args, kinds)
+        total = time.time()
+        for name in kinds:
+            start = time.time()
+            run_fuzz(name, args.trials, args.seed, args.ops, args.replicas)
+            print("%-10s %4d trials converged  (%.2f s)" % (name, args.trials, time.time() - start))
+        print("all %d trials passed in %.2f s" % (args.trials * len(kinds), time.time() - total))
+        return 0
+    except ConvergenceError as exc:
+        if exc.kind is None:  # raised by --replay's single trial
+            exc.kind, exc.seed = args.replay
+        _report_failure(exc, args, args.failure_log)
+        return 1
+
+
+def _long_run(args, kinds):
+    """Run batches of ``--trials`` per kind with seeds seed, seed+1, ...
+    until ``--duration`` seconds elapse; returns 0 if every trial passed."""
+    start = time.time()
+    batch = args.seed
+    counts = {name: 0 for name in kinds}
+    while time.time() - start < args.duration:
+        for name in kinds:
+            run_fuzz(name, args.trials, batch, args.ops, args.replicas)
+            counts[name] += args.trials
+        batch += 1
+    elapsed = time.time() - start
     for name in kinds:
-        start = time.time()
-        run_fuzz(name, args.trials, args.seed, args.ops, args.replicas)
-        print("%-10s %4d trials converged  (%.2f s)" % (name, args.trials, time.time() - start))
-    print("all %d trials passed in %.2f s" % (args.trials * len(kinds), time.time() - total))
+        print("%-10s %6d trials converged" % (name, counts[name]))
+    print("long run: %d trials (seed batches %d..%d) passed in %.1f s"
+          % (sum(counts.values()), args.seed, batch - 1, elapsed))
     return 0
 
 

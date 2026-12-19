@@ -182,6 +182,27 @@ cursor (intention preservation, checked on the full walk including
 tombstones); the OR-Set holds exactly the elements that have an add tag
 no remove observed (add-wins). A failure raises `ConvergenceError` naming the type and seed.
 
+Long-run mode keeps running fresh seed batches until a time budget is
+spent; any failure prints (and with `--failure-log FILE` appends) a
+one-line replay command for exactly that trial:
+
+```
+$ python3 -m converge.fuzz --duration 5 --trials 50 --seed 100
+gcounter      850 trials converged
+pncounter     850 trials converged
+lww           850 trials converged
+orset         850 trials converged
+rga           850 trials converged
+long run: 4250 trials (seed batches 100..116) passed in 5.3 s
+
+$ python3 -m converge.fuzz --replay rga:42
+rga seed 42 converged to 'oxbvhfbqlmvhavhakzvxzqahtghdhhcbhzgluqvbcussqryfxoximd'
+```
+
+On a failure the output looks like `FAILED: lww seed 200006: ...`
+followed by `replay: python3 -m converge.fuzz --replay lww:200006 --ops 60
+--replicas 3-5`, and the command exits with status 1.
+
 ## Library use
 
 ```python
@@ -234,9 +255,6 @@ the demo converging.
 Future work is dominated by making the fuzzer hit harder, not by new
 types:
 
-- **scale the fuzz**: 5+ replicas in every trial, thousands of ops per
-  trial, and a long-run mode (overnight, millions of total ops) with a
-  seed-stamped failure log
 - **state-size and ops/sec benchmarks** tracked per type, so a semantics
   fix that costs convergence-checking speed is visible
 - delta-state CRDTs (ship only what changed) and op-based RGA with causal

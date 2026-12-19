@@ -117,6 +117,45 @@ class TestFuzzOptions(unittest.TestCase):
         self.assertIn("orset         5 trials converged", buf.getvalue())
 
 
+class TestFuzzLongRunAndReplay(unittest.TestCase):
+    def test_duration_mode_runs_batches_until_time_is_up(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = fuzz.main(["--duration", "0.3", "--trials", "5", "--kind", "gcounter"])
+        self.assertEqual(code, 0)
+        self.assertIn("long run:", buf.getvalue())
+
+    def test_failure_is_logged_with_a_working_replay_command(self):
+        import os
+        import tempfile
+        original = LWWRegister.merge
+
+        def naive_merge(self, other):
+            self.value, self.timestamp = other.value, other.timestamp
+            return self
+
+        log = os.path.join(tempfile.mkdtemp(), "failures.tsv")
+        LWWRegister.merge = naive_merge
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = fuzz.main(["--kind", "lww", "--trials", "50", "--seed", "2",
+                                  "--failure-log", log])
+            self.assertEqual(code, 1)
+            out = buf.getvalue()
+            self.assertIn("FAILED: lww seed", out)
+            replay = out.split("replay: ")[1].split()
+            self.assertIn("--replay", replay)
+            with open(log) as f:
+                self.assertIn("--replay lww:", f.read())
+            with redirect_stdout(io.StringIO()):  # the replay fails the same way
+                self.assertEqual(fuzz.main(replay[3:]), 1)
+        finally:
+            LWWRegister.merge = original
+        with redirect_stdout(io.StringIO()):  # and passes once the bug is gone
+            self.assertEqual(fuzz.main(replay[3:]), 0)
+
+
 class TestReplicaAndDemo(unittest.TestCase):
     def test_snapshot_transport_converges_all_types(self):
         a, b = Replica("a", clock=lambda: 10), Replica("b", clock=lambda: 20)
