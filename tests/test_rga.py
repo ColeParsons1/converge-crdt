@@ -107,5 +107,37 @@ class TestRGAConcurrent(unittest.TestCase):
             self.assertTrue(all(r == reps[0] for r in reps))
 
 
+class TestRGAValidation(unittest.TestCase):
+    def test_negative_delete_count_rejected(self):
+        r = RGA("a")
+        r.append("hello")
+        with self.assertRaises(ValueError):
+            r.delete(0, -1)  # used to delete everything but the last char
+        self.assertEqual(r.text(), "hello")
+        r.delete(2, 0)
+        self.assertEqual(r.text(), "hello")
+
+    def test_bad_argument_types_rejected(self):
+        r = RGA("a")
+        r.append("hi")
+        with self.assertRaises(TypeError):
+            r.insert(0, ["x", "yz"])
+        with self.assertRaises(TypeError):
+            r.insert(1.0, "x")
+        with self.assertRaises(TypeError):
+            r.delete(1.0)
+        with self.assertRaises(TypeError):
+            r.delete(True)
+        self.assertEqual(r.text(), "hi")
+
+    def test_state_with_dangling_origin_rejected(self):
+        r = RGA("a")
+        r.append("abc")
+        state = r.to_state()
+        del state["nodes"][0]  # drop "a": "b" now points at a missing node
+        with self.assertRaises(ValueError):
+            RGA.from_state("b", state)
+
+
 if __name__ == "__main__":
     unittest.main()

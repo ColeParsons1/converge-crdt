@@ -22,6 +22,11 @@ origin always travels with it (a state contains every node it references).
 ROOT = (0, "")
 
 
+def _check_int(name, value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("%s must be int, got %s" % (name, type(value).__name__))
+
+
 class RGA:
     def __init__(self, replica_id):
         self.replica_id = replica_id
@@ -88,6 +93,9 @@ class RGA:
 
         Returns the list of new node ids.
         """
+        _check_int("index", index)
+        if not isinstance(chars, str):
+            raise TypeError("chars must be str, got %s" % type(chars).__name__)
         vis = self.visible_ids()
         if not 0 <= index <= len(vis):
             raise IndexError("insert position %d out of range 0..%d"
@@ -107,9 +115,14 @@ class RGA:
 
     def delete(self, index, count=1):
         """Tombstone ``count`` visible characters starting at ``index``."""
+        _check_int("index", index)
+        _check_int("count", count)
+        if count < 0:
+            raise ValueError("count must be >= 0, got %d" % count)
         vis = self.visible_ids()
         if index < 0 or index + count > len(vis):
-            raise IndexError("delete range out of bounds")
+            raise IndexError("delete range %d..%d out of bounds 0..%d"
+                             % (index, index + count, len(vis)))
         doomed = vis[index:index + count]
         for nid in doomed:
             self.nodes[nid][2] = True
@@ -152,6 +165,12 @@ class RGA:
         pending = {tuple(nid): (tuple(o), c, d) for nid, o, c, d in state["nodes"]}
         for nid in sorted(pending):  # an origin always has a smaller counter
             o, c, d = pending[nid]
+            if o != ROOT and (o not in pending or o >= nid):
+                # the node would hang off a missing (or later) origin and
+                # silently vanish from the document
+                raise ValueError("RGA state: node %r has unknown origin %r" % (nid, o))
+            if not isinstance(c, str) or not isinstance(d, bool):
+                raise ValueError("RGA state: malformed node %r" % (nid,))
             r._attach(nid, o, c, d)
         return r
 
