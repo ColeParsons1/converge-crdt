@@ -75,5 +75,25 @@ class TestPNCounter(unittest.TestCase):
         self.assertEqual(PNCounter.from_state("c", a.to_state()).value, 2)
 
 
+class TestCounterValidation(unittest.TestCase):
+    def test_non_integer_amounts_rejected(self):
+        for counter in (GCounter("a"), PNCounter("a")):
+            for bad in (1.5, "2", True, None):
+                with self.assertRaises(TypeError):
+                    counter.increment(bad)
+            self.assertEqual(counter.value, 0)
+        with self.assertRaises(TypeError):
+            PNCounter("a").decrement(0.5)
+
+    def test_corrupt_states_rejected(self):
+        for counts in ({"a": -1}, {"a": 1.5}, {"a": "3"}, {"a": True}):
+            with self.assertRaises(ValueError):
+                GCounter.from_state("x", {"counts": counts})
+        with self.assertRaises(TypeError):
+            GCounter("x", {1: 3})
+        with self.assertRaises(ValueError):
+            PNCounter.from_state("x", {"p": {"counts": {}}, "n": {"counts": {"a": -2}}})
+
+
 if __name__ == "__main__":
     unittest.main()

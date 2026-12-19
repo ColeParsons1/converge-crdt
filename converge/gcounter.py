@@ -9,12 +9,24 @@ JSON-serializable.
 """
 
 
+def _check_amount(amount):
+    if isinstance(amount, bool) or not isinstance(amount, int):
+        raise TypeError("counter amounts must be int, got %s" % type(amount).__name__)
+
+
 class GCounter:
     def __init__(self, replica_id, counts=None):
         self.replica_id = replica_id
-        self.counts = dict(counts or {})
+        counts = dict(counts or {})
+        for rid, n in counts.items():
+            if not isinstance(rid, str):
+                raise TypeError("replica ids must be str, got %r" % (rid,))
+            if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+                raise ValueError("slot %r must be a non-negative int, got %r" % (rid, n))
+        self.counts = counts
 
     def increment(self, amount=1):
+        _check_amount(amount)
         if amount < 0:
             raise ValueError("a G-Counter can only grow")
         self.counts[self.replica_id] = self.counts.get(self.replica_id, 0) + amount
@@ -57,6 +69,7 @@ class PNCounter:
         self.n = GCounter(replica_id)
 
     def increment(self, amount=1):
+        _check_amount(amount)
         if amount >= 0:
             self.p.increment(amount)
         else:
