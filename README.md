@@ -109,47 +109,51 @@ Every type exposes `merge(other)`, `to_state()` and a `from_state(...)` /
 
 ## Running the demo
 
-Alice is cut off from Bob and Carol. Both sides edit the text, the title
-and the tags; then the network heals and they exchange snapshots in an
-arbitrary order:
+Alice is cut off from Bob and Carol. Both sides edit the text, the title,
+the tags and a review status (an MV-Register, so the two concurrent
+statuses come back as a visible conflict that Alice then resolves);
+then the network heals and they exchange snapshots in an arbitrary
+order:
 
 ```
 $ python3 -m converge.demo
 
 == synced starting point ==
   alice  doc='The quick brown fox jumps over the lazy dog.'
-     title='Draft'  tags=['animals']  counter=1
+     title='Draft'  tags=['animals']  counter=1  status=['drafting']
   bob  doc='The quick brown fox jumps over the lazy dog.'
-     title='Draft'  tags=['animals']  counter=1
+     title='Draft'  tags=['animals']  counter=1  status=['drafting']
   carol  doc='The quick brown fox jumps over the lazy dog.'
-     title='Draft'  tags=['animals']  counter=1
+     title='Draft'  tags=['animals']  counter=1  status=['drafting']
 
 -- network partition: [alice] | [bob, carol] --
 
 == divergent replicas during the partition ==
   alice  doc='The sleek brown fox jumps over the lazy dog. The end.'
-     title='Fox story (alice)'  tags=[]  counter=2
+     title='Fox story (alice)'  tags=[]  counter=2  status=['ready for review']
   bob  doc='Once upon a time: The quick brown fox jumps over the sleepy cat.'
-     title='Fox story (carol)'  tags=['animals', 'fable']  counter=4
+     title='Fox story (carol)'  tags=['animals', 'fable']  counter=4  status=['needs edits']
   carol  doc='Once upon a time: The quick brown fox jumps over the sleepy cat.'
-     title='Fox story (carol)'  tags=['animals', 'fable']  counter=4
+     title='Fox story (carol)'  tags=['animals', 'fable']  counter=4  status=['needs edits']
 
 -- partition heals; replicas exchange state --
   merge order: alice <- carol, bob <- alice, carol <- bob, alice <- carol
 
 == after merge ==
   alice  doc='Once upon a time: The sleek brown fox jumps over the sleepy cat. The end.'
-     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5
+     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5  status=['needs edits', 'ready for review']
   bob  doc='Once upon a time: The sleek brown fox jumps over the sleepy cat. The end.'
-     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5
+     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5  status=['needs edits', 'ready for review']
   carol  doc='Once upon a time: The sleek brown fox jumps over the sleepy cat. The end.'
-     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5
+     title='Fox story (carol)'  tags=['animals', 'fable']  counter=5  status=['needs edits', 'ready for review']
 
 converged: yes
   - text edits from both sides survive (character-level RGA)
   - title: last writer by hybrid logical clock wins -> 'Fox story (carol)'
   - tag 'animals' kept: bob's concurrent add beats alice's remove (add-wins OR-Set)
   - counter sums every increment: 5
+  - status: concurrent writes kept as a conflict (MV-Register) -> ['needs edits', 'ready for review']
+  - alice resolves the status; everyone now sees ['in review']
 ```
 
 ## Running the fuzzer

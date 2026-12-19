@@ -167,8 +167,22 @@ class TestReplicaAndDemo(unittest.TestCase):
         a.receive(b.snapshot())
         b.receive(a.snapshot())
         self.assertEqual(a.view(), b.view())
-        self.assertEqual(a.view(), {"counter": 2, "title": "B title",
+        self.assertEqual(a.view(), {"counter": 2, "title": "B title", "status": [],
                                     "tags": ["t"], "doc": "shared"})
+
+    def test_concurrent_status_writes_surface_as_a_conflict(self):
+        import json
+        a, b = Replica("a", clock=lambda: 10), Replica("b", clock=lambda: 20)
+        a.status.set("draft")
+        b.status.set("final")
+        a.receive(b.snapshot())
+        self.assertEqual(a.view()["status"], ["draft", "final"])
+        # a snapshot from before the status register existed still loads
+        old = json.loads(a.snapshot())
+        del old["status"]
+        c = Replica("c")
+        c.receive(json.dumps(old))
+        self.assertEqual(c.view()["status"], [])
 
     def test_restored_replica_continues_without_reusing_ids(self):
         a = Replica("a", clock=lambda: 5000)
@@ -194,7 +208,7 @@ class TestReplicaAndDemo(unittest.TestCase):
         back.receive(peer.snapshot())
         self.assertEqual(peer.view(), back.view())
         self.assertEqual(peer.view(), {"counter": 5, "title": "after restart",
-                                       "tags": ["y"], "doc": "abcd"})
+                                       "status": [], "tags": ["y"], "doc": "abcd"})
 
     def test_demo_converges(self):
         buf = io.StringIO()
@@ -203,6 +217,8 @@ class TestReplicaAndDemo(unittest.TestCase):
         out = buf.getvalue()
         self.assertEqual(code, 0)
         self.assertIn("converged: yes", out)
+        self.assertIn("status=['needs edits', 'ready for review']", out)
+        self.assertIn("everyone now sees ['in review']", out)
         self.assertIn("Once upon a time: The sleek brown fox jumps over the sleepy cat. The end.", out)
 
 

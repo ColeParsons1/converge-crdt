@@ -35,7 +35,8 @@ def show(title, replicas):
     for r in replicas:
         v = r.view()
         print("  %s  doc=%r" % (r.id, v["doc"]))
-        print("     title=%r  tags=%s  counter=%d" % (v["title"], v["tags"], v["counter"]))
+        print("     title=%r  tags=%s  counter=%d  status=%s"
+              % (v["title"], v["tags"], v["counter"], v["status"]))
 
 
 def main(argv=None):
@@ -50,6 +51,7 @@ def main(argv=None):
     alice.title.set("Draft")
     alice.tags.add("animals")
     alice.counter.increment()
+    alice.status.set("drafting")
     for r in (bob, carol):
         sync(r, alice)
     show("synced starting point", everyone)
@@ -65,6 +67,7 @@ def main(argv=None):
     alice.title.set("Fox story (alice)")
     alice.tags.remove("animals")
     alice.counter.increment()
+    alice.status.set("ready for review")
 
     world[0] += 400
     # bob edits the ending; carol adds a prefix; they gossip with each other
@@ -78,6 +81,7 @@ def main(argv=None):
     carol.doc.insert(0, "Once upon a time: ")
     carol.title.set("Fox story (carol)")
     carol.counter.increment()
+    carol.status.set("needs edits")
     sync(carol, bob)
     sync(bob, carol)
     world[0] += 300
@@ -103,6 +107,12 @@ def main(argv=None):
           % views[0]["title"])
     print("  - tag 'animals' kept: bob's concurrent add beats alice's remove (add-wins OR-Set)")
     print("  - counter sums every increment: %d" % views[0]["counter"])
+    print("  - status: concurrent writes kept as a conflict (MV-Register) -> %s"
+          % views[0]["status"])
+    alice.status.set("in review")     # resolving is just a write that saw both
+    for r in (bob, carol):
+        sync(r, alice)
+    print("  - alice resolves the status; everyone now sees %s" % carol.status.values())
     return 0 if converged else 1
 
 

@@ -10,6 +10,7 @@ import json
 
 from .gcounter import PNCounter
 from .lww import LWWRegister
+from .mvregister import MVRegister
 from .orset import ORSet
 from .rga import RGA
 
@@ -20,6 +21,7 @@ class Replica:
         self.counter = PNCounter(replica_id)
         self.title = LWWRegister(replica_id, clock=clock)
         self.tags = ORSet(replica_id)
+        self.status = MVRegister(replica_id)
         self.doc = RGA(replica_id)
 
     # -- merging ---------------------------------------------------------
@@ -27,6 +29,7 @@ class Replica:
         self.counter.merge(other.counter)
         self.title.merge(other.title)
         self.tags.merge(other.tags)
+        self.status.merge(other.status)
         self.doc.merge(other.doc)
         return self
 
@@ -36,6 +39,7 @@ class Replica:
             "counter": self.counter.to_state(),
             "title": self.title.to_state(),
             "tags": self.tags.to_state(),
+            "status": self.status.to_state(),
             "doc": self.doc.to_state(),
         }, sort_keys=True)
 
@@ -48,6 +52,8 @@ class Replica:
         r.counter = PNCounter.from_state(rid, state["counter"])
         r.title = LWWRegister(rid, clock=clock).load_state(state["title"])
         r.tags = ORSet.from_state(rid, state["tags"])
+        # snapshots from before the status register existed have none
+        r.status = MVRegister.from_state(rid, state.get("status", {"entries": []}))
         r.doc = RGA.from_state(rid, state["doc"])
         return r
 
@@ -74,6 +80,7 @@ class Replica:
             "counter": self.counter.value,
             "title": self.title.get(),
             "tags": self.tags.elements(),
+            "status": self.status.values(),
             "doc": self.doc.text(),
         }
 
