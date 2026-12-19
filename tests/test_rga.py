@@ -175,5 +175,37 @@ class TestRGACachedOrder(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 2.0)  # was ~8 s
 
 
+class TestRGACursors(unittest.TestCase):
+    def test_cursor_follows_its_character_through_remote_edits(self):
+        a, b = RGA("a"), RGA("b")
+        a.append("hello world")
+        b.merge(a)
+        cursor = a.id_at(6)                 # on the "w"
+        b.insert(0, ">> ")                  # remote edits before the cursor
+        b.delete(b.text().index("o"), 1)    # ...and a delete before it
+        a.merge(b)
+        self.assertEqual(a.text(), ">> hell world")
+        self.assertEqual(a.text()[a.index_of(cursor)], "w")
+
+    def test_cursor_on_a_deleted_character_moves_to_the_next_one(self):
+        a = RGA("a")
+        a.append("abcdef")
+        cursor = a.id_at(2)                 # "c"
+        a.delete(1, 3)                      # remove "bcd"
+        self.assertEqual(a.text(), "aef")
+        self.assertEqual(a.index_of(cursor), 1)   # now before "e"
+        end = a.id_at(2)
+        a.delete(2)
+        self.assertEqual(a.index_of(end), 2)      # end of document
+
+    def test_bad_cursor_arguments(self):
+        a = RGA("a")
+        a.append("x")
+        with self.assertRaises(IndexError):
+            a.id_at(1)
+        with self.assertRaises(KeyError):
+            a.index_of((99, "zz"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -71,6 +71,36 @@ class RGA:
         return self.text()
 
     # ------------------------------------------------------------------
+    # stable cursors
+
+    def id_at(self, index):
+        """Id of the visible character at ``index``: a cursor anchor that
+        keeps pointing at the same character through any later edits."""
+        _check_int("index", index)
+        vis = self._visible()
+        if not 0 <= index < len(vis):
+            raise IndexError("index %d out of range 0..%d" % (index, len(vis) - 1))
+        return vis[index]
+
+    def index_of(self, nid):
+        """Current visible index of the character ``nid``.
+
+        If that character has since been deleted (here or remotely), the
+        index of the first visible character after it is returned, which
+        is where a cursor parked on it should now sit.
+        """
+        nid = tuple(nid)
+        if nid not in self.nodes:
+            raise KeyError("unknown character id %r" % (nid,))
+        visible = 0
+        for walked in self._walk():
+            if walked == nid:
+                return visible
+            if not self.nodes[walked][2]:
+                visible += 1
+        raise AssertionError("node missing from walk")  # pragma: no cover
+
+    # ------------------------------------------------------------------
     # local edits
 
     def _attach(self, nid, origin, char, deleted):

@@ -251,6 +251,12 @@ tags_a.remove("x"); tags_b.add("x")      # concurrent remove vs add
 tags_a.merge(tags_b)
 assert "x" in tags_a                      # add wins
 
+# stable cursors: anchor on a character id, not an index
+cursor = a.id_at(3)                       # the "h" of "hello"
+b.insert(0, "!!")
+a.merge(b)
+assert a.text()[a.index_of(cursor)] == "h"
+
 # ship state as JSON between processes
 import json
 wire = json.dumps(a.to_state())
