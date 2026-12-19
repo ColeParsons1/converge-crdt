@@ -170,6 +170,32 @@ class TestReplicaAndDemo(unittest.TestCase):
         self.assertEqual(a.view(), {"counter": 2, "title": "B title",
                                     "tags": ["t"], "doc": "shared"})
 
+    def test_restored_replica_continues_without_reusing_ids(self):
+        a = Replica("a", clock=lambda: 5000)
+        a.doc.append("abc")
+        a.tags.add("x")
+        a.tags.remove("x")
+        a.counter.increment(4)
+        a.title.set("before restart")
+        saved = a.snapshot()
+        peer = Replica("p", clock=lambda: 0)
+        peer.receive(saved)
+
+        back = Replica.restore(saved, clock=lambda: 10)  # clock went backwards
+        self.assertEqual(back.id, "a")
+        self.assertEqual(back.view(), a.view())
+        new_ids = back.doc.append("d")
+        self.assertGreater(new_ids[0], max(a.doc.nodes))
+        self.assertEqual(back.tags.add("y"), ("a", 2))
+        back.counter.increment()
+        back.title.set("after restart")
+
+        peer.receive(back.snapshot())
+        back.receive(peer.snapshot())
+        self.assertEqual(peer.view(), back.view())
+        self.assertEqual(peer.view(), {"counter": 5, "title": "after restart",
+                                       "tags": ["y"], "doc": "abcd"})
+
     def test_demo_converges(self):
         buf = io.StringIO()
         with redirect_stdout(buf):

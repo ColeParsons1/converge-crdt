@@ -95,7 +95,7 @@ until the oracle was tightened to exact add-wins membership.
 | `converge/orset.py` | `ORSet` | optimized OR-Set: unique add dots + a version-vector causal context instead of tombstones (a dot the context covers but the entries lack was removed); concurrent add vs. remove → **add wins**; state is O(live dots + replicas) — 3,000 add/remove ops over 20 items: JSON state 49,109 → 964 bytes; states in the older tombstone format still load |
 | `converge/rga.py` | `RGA` | character-level Replicated Growable Array: ids `(lamport, replica)`, origin tree walked newest-sibling-first, tombstone deletes, iterative walk (no recursion limit); local inserts/deletes patch a cached visible order instead of re-walking (5,000 typed chars + 1,000 deletes: 8.1 s -> 0.03 s) |
 | `converge/vclock.py` | `VersionVector` | per-replica event counts; `compare()` → `before` / `after` / `equal` / `concurrent`; merge = pointwise max |
-| `converge/replica.py` | `Replica` | one of each CRDT, with JSON `snapshot()` / `receive()` transport |
+| `converge/replica.py` | `Replica` | one of each CRDT, with JSON `snapshot()` / `receive()` transport and `Replica.restore(snapshot)` to resume after a restart without reusing ids |
 | `converge/fuzz.py` | fuzzer | random ops on 3–5 replicas, partial gossip (half through JSON state), randomized anti-entropy, fold-order check, per-type oracles |
 | `converge/bench.py` | benchmark | per-type local ops/sec, merges/sec with JSON transport, converged state size |
 | `converge/demo.py` | demo | three replicas editing a shared document across a partition |

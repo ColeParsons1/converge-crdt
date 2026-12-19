@@ -39,16 +39,33 @@ class Replica:
             "doc": self.doc.to_state(),
         }, sort_keys=True)
 
-    def receive(self, payload):
+    @classmethod
+    def _decode(cls, payload, replica_id=None, clock=None):
         state = json.loads(payload)
-        sender = state["from"]
-        other = Replica.__new__(Replica)
-        other.id = sender
-        other.counter = PNCounter.from_state(sender, state["counter"])
-        other.title = LWWRegister(sender).load_state(state["title"])
-        other.tags = ORSet.from_state(sender, state["tags"])
-        other.doc = RGA.from_state(sender, state["doc"])
-        return self.merge(other)
+        rid = replica_id if replica_id is not None else state["from"]
+        r = cls.__new__(cls)
+        r.id = rid
+        r.counter = PNCounter.from_state(rid, state["counter"])
+        r.title = LWWRegister(rid, clock=clock).load_state(state["title"])
+        r.tags = ORSet.from_state(rid, state["tags"])
+        r.doc = RGA.from_state(rid, state["doc"])
+        return r
+
+    def receive(self, payload):
+        return self.merge(self._decode(payload))
+
+    @classmethod
+    def restore(cls, payload, clock=None):
+        """Rebuild a replica from its own saved ``snapshot()``.
+
+        Use this after a restart: the replica keeps its id, and every
+        counter, OR-Set dot and RGA id it issues afterwards is greater than
+        anything in the snapshot, while the HLC is advanced past the saved
+        title so new writes win even if the machine's clock went backwards.
+        Restoring from an *older* snapshot than the replica last shared is
+        unsafe (ids could repeat); use a fresh replica id in that case.
+        """
+        return cls._decode(payload, clock=clock)
 
     # -- observation -----------------------------------------------------
     def view(self):
