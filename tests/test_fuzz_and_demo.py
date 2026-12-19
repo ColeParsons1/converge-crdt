@@ -55,6 +55,28 @@ class TestFuzzOptions(unittest.TestCase):
             with self.subTest(kind=kind):
                 fuzz.run_fuzz(kind, trials=3, seed=8, ops=400, replicas=(6, 8))
 
+    def test_replayed_stale_messages_are_harmless(self):
+        # half of all steps replay an old snapshot
+        for kind in sorted(fuzz.KINDS):
+            with self.subTest(kind=kind):
+                fuzz.run_fuzz(kind, trials=30, seed=6, redeliver=0.3)
+
+    def test_replay_catches_a_non_idempotent_merge(self):
+        from converge.gcounter import GCounter
+        original = GCounter.merge
+
+        def additive_merge(self, other):  # sums slots: double-counts replays
+            for rid, n in other.counts.items():
+                self.counts[rid] = self.counts.get(rid, 0) + n
+            return self
+
+        GCounter.merge = additive_merge
+        try:
+            with self.assertRaises(fuzz.ConvergenceError):
+                fuzz.run_fuzz("gcounter", trials=20, seed=2)
+        finally:
+            GCounter.merge = original
+
     def test_cli_rejects_bad_numbers(self):
         import contextlib
         for argv in (["--trials", "0"], ["--ops", "-1"], ["--replicas", "1"],

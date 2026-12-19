@@ -35,7 +35,8 @@ OR-Set, RGA):
 2. interleave 60 random local operations with random one-way state
    transfers — some direct merges, some round-tripped through the
    JSON-able state form to simulate a network hop — while the "network"
-   reorders who hears what,
+   reorders who hears what and replays earlier messages (10% of steps
+   deliver an old, possibly stale or already-merged snapshot),
 3. run a full anti-entropy pass in a random order, then fold all final
    states into a fresh replica in a *different* random order,
 4. assert all replicas expose the identical observable value, that the
@@ -57,12 +58,12 @@ $ python3 -m unittest discover
 Ran 33 tests in 7.882s   OK          # includes 1000 fuzz trials
 
 $ python3 -m converge.fuzz --trials 200 --seed 1
-gcounter    200 trials converged  (0.07 s)
-pncounter   200 trials converged  (0.10 s)
-lww         200 trials converged  (0.11 s)
+gcounter    200 trials converged  (0.08 s)
+pncounter   200 trials converged  (0.13 s)
+lww         200 trials converged  (0.12 s)
 orset       200 trials converged  (0.24 s)
-rga         200 trials converged  (1.05 s)
-all 1000 trials passed in 1.56 s
+rga         200 trials converged  (0.93 s)
+all 1000 trials passed in 1.50 s
 ```
 
 That is roughly 12,000 operations per type per run across 3–5 replicas,
@@ -142,11 +143,11 @@ converged: yes
 
 ```
 $ python3 -m converge.fuzz --trials 200 --seed 1
-gcounter    200 trials converged  (0.07 s)
-pncounter   200 trials converged  (0.10 s)
-lww         200 trials converged  (0.10 s)
-orset       200 trials converged  (0.22 s)
-rga         200 trials converged  (1.01 s)
+gcounter    200 trials converged  (0.08 s)
+pncounter   200 trials converged  (0.13 s)
+lww         200 trials converged  (0.12 s)
+orset       200 trials converged  (0.24 s)
+rga         200 trials converged  (0.93 s)
 all 1000 trials passed in 1.50 s
 ```
 
@@ -224,9 +225,8 @@ types:
 - **scale the fuzz**: 5+ replicas in every trial, thousands of ops per
   trial, and a long-run mode (overnight, millions of total ops) with a
   seed-stamped failure log
-- **replica churn in-trial**: replicas crashing, rejoining and receiving
-  duplicate/replayed state mid-trial, plus simulated network transport
-  with reordering and duplication
+- **replica churn in-trial**: replicas crashing and rejoining mid-trial
+  (duplicate and stale replayed state is already fuzzed)
 - **mutation testing across all five types**: today one deliberately
   broken merge must be caught; extend so each merge-semantics property
   (commutativity, associativity, idempotence) has its own kill test

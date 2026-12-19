@@ -3,7 +3,8 @@
 For each trial: create N replicas (3-5) of one CRDT type, then interleave
 random local operations with random one-way state transfers (some
 in-memory, some round-tripped through the JSON-able state form, i.e. a
-simulated network message).  Finally run a full anti-entropy pass in a
+simulated network message) and replays of earlier messages (stale,
+duplicated and reordered delivery).  Finally run a full anti-entropy pass in a
 random order and assert that
 
 1. every replica exposes the identical observable value, and
@@ -212,11 +213,12 @@ KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RG
 
 # ----------------------------------------------------------------------
 
-def run_trial(kind_name, seed, ops=60, replicas=(3, 5)):
+def run_trial(kind_name, seed, ops=60, replicas=(3, 5), redeliver=0.1):
     """One trial; returns the converged observable value or raises.
 
     ``replicas`` is the ``(min, max)`` replica count; each trial picks one
-    at random from that range.
+    at random from that range.  ``redeliver`` is the share of steps that
+    replay a previously sent snapshot (stale and duplicate delivery).
     """
     rng = random.Random(seed)
     kind = KINDS[kind_name](rng)
@@ -224,16 +226,23 @@ def run_trial(kind_name, seed, ops=60, replicas=(3, 5)):
     rids = ["r%d" % i for i in range(n)]
     reps = [kind.make(rid) for rid in rids]
 
+    sent = []  # every serialized message so far: the network may replay any
     for _ in range(ops):
         if hasattr(kind, "tick"):
             kind.tick()
-        if rng.random() < 0.65:
+        roll = rng.random()
+        if roll < 0.6:
             kind.op(rng.choice(reps))
+        elif roll < 0.6 + redeliver and sent:
+            # a delayed, duplicated or reordered message arrives: an old
+            # snapshot, possibly already merged, possibly long out of date
+            rng.choice(reps).merge(kind.transport(rng.choice(sent)))
         else:
             a, b = rng.sample(range(n), 2)
             src = reps[a]
             if rng.random() < 0.5:
                 src = kind.transport(src)
+                sent.append(src)
             reps[b].merge(src)
 
     # anti-entropy: chain everything into one replica, then fan back out
@@ -264,10 +273,11 @@ def run_trial(kind_name, seed, ops=60, replicas=(3, 5)):
     return views[0]
 
 
-def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5)):
+def run_fuzz(kind_name, trials=200, seed=0, ops=60, replicas=(3, 5), redeliver=0.1):
     """Run ``trials`` trials; returns number passed (raises on failure)."""
     for t in range(trials):
-        run_trial(kind_name, seed * 100003 + t, ops=ops, replicas=replicas)
+        run_trial(kind_name, seed * 100003 + t, ops=ops, replicas=replicas,
+                  redeliver=redeliver)
     return trials
 
 
