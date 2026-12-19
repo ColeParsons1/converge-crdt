@@ -26,6 +26,7 @@ import time
 
 from .gcounter import GCounter, PNCounter
 from .lww import LWWRegister
+from .mvregister import MVRegister
 from .orset import ORSet
 from .rga import RGA
 
@@ -159,6 +160,35 @@ class LWWKind(_Kind):
                                        % (value, best))
 
 
+class MVRegisterKind(_Kind):
+    name = "mvregister"
+
+    def make(self, rid):
+        return MVRegister(rid)
+
+    def op(self, obj):
+        value = "%s:%d" % (obj.replica_id, len(self.log))
+        self.log.append((value, obj.set(value)))
+
+    def view(self, obj):
+        return tuple(obj.values())
+
+    def transport(self, obj):
+        return MVRegister.from_state("tmp", obj.to_state())
+
+    def restore(self, obj):
+        return MVRegister.from_state(obj.replica_id, obj.to_state())
+
+    def oracle(self, value):
+        # survivors = exactly the writes no other write causally followed
+        expected = tuple(sorted((v for v, vv in self.log
+                                 if not any(vv < other for _, other in self.log)),
+                                key=repr))
+        if value != expected:
+            raise ConvergenceError("mvregister kept %r, maximal writes are %r"
+                                   % (value, expected))
+
+
 class ORSetKind(_Kind):
     name = "orset"
 
@@ -260,7 +290,8 @@ class RGAKind(_Kind):
                                        "neighbour %r" % (ids, right))
 
 
-KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, ORSetKind, RGAKind)}
+KINDS = {k.name: k for k in (GCounterKind, PNCounterKind, LWWKind, MVRegisterKind,
+                             ORSetKind, RGAKind)}
 
 
 # ----------------------------------------------------------------------

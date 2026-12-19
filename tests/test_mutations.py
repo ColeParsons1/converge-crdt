@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from converge import fuzz
 from converge.gcounter import GCounter, PNCounter
 from converge.lww import LWWRegister
+from converge.mvregister import MVRegister
 from converge.orset import ORSet
 from converge.rga import RGA
 
@@ -47,6 +48,13 @@ def lww_keep_older(self, other):
     if other.timestamp > (0, 0, "") and (
             self.timestamp == (0, 0, "") or other.timestamp < self.timestamp):
         self.value, self.timestamp = other.value, other.timestamp
+    return self
+
+
+def mvregister_keep_everything(self, other):
+    """Never prunes superseded writes."""
+    seen = {repr(e) for e in self.entries}
+    self.entries += [e for e in other.entries if repr(e) not in seen]
     return self
 
 
@@ -104,6 +112,7 @@ MUTANTS = [
     ("gcounter", GCounter, "merge", gcounter_sum),
     ("pncounter", PNCounter, "merge", pncounter_drop_decrements),
     ("lww", LWWRegister, "merge", lww_keep_older),
+    ("mvregister", MVRegister, "merge", mvregister_keep_everything),
     ("orset", ORSet, "merge", orset_ignore_context),
     ("orset", ORSet, "merge", orset_replace_entries),
     ("rga", RGA, "merge", rga_ignore_deletes),

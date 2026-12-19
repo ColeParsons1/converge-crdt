@@ -28,7 +28,7 @@ between "looks right" and "provably right to the standard of exhaustive
 randomized testing".
 
 How one trial attacks a type (G-Counter, PN-Counter, LWW-Register,
-OR-Set, RGA):
+MV-Register, OR-Set, RGA):
 
 1. create 3–5 replicas with skewed simulated clocks (including freezes
    and backwards jumps),
@@ -61,15 +61,16 @@ repository (macOS, Python 3.9):
 
 ```
 $ python3 -m unittest discover
-Ran 33 tests in 7.882s   OK          # includes 1000 fuzz trials
+Ran 33 tests in 7.882s   OK          # includes 1200 fuzz trials
 
 $ python3 -m converge.fuzz --trials 200 --seed 1
-gcounter    200 trials converged  (0.08 s)
-pncounter   200 trials converged  (0.12 s)
-lww         200 trials converged  (0.10 s)
-orset       200 trials converged  (0.22 s)
-rga         200 trials converged  (1.08 s)
-all 1000 trials passed in 1.60 s
+gcounter    200 trials converged  (0.09 s)
+pncounter   200 trials converged  (0.20 s)
+lww         200 trials converged  (0.13 s)
+mvregister  200 trials converged  (0.66 s)
+orset       200 trials converged  (0.28 s)
+rga         200 trials converged  (1.00 s)
+all 1200 trials passed in 2.36 s
 ```
 
 That is roughly 12,000 operations per type per run across 3–5 replicas,
@@ -90,6 +91,7 @@ until the oracle was tightened to exact add-wins membership.
 | --- | --- | --- |
 | `converge/gcounter.py` | `GCounter`, `PNCounter` | per-replica slots, merge = element-wise max; PN = pair of G-Counters |
 | `converge/lww.py` | `HybridLogicalClock`, `LWWRegister` | `(wall, logical, node)` HLC timestamps — monotonic even when the physical clock stalls or runs backwards, causally after anything received; register keeps the greatest timestamp |
+| `converge/mvregister.py` | `MVRegister` | multi-value register: each write carries a `VersionVector`; merge keeps every write no other write saw, so concurrent writes surface as a conflict (`values()`, `in_conflict`) instead of being dropped; the fuzzer's oracle demands exactly the causally maximal writes |
 | `converge/orset.py` | `ORSet` | optimized OR-Set: unique add dots + a version-vector causal context instead of tombstones (a dot the context covers but the entries lack was removed); concurrent add vs. remove → **add wins**; state is O(live dots + replicas) — 3,000 add/remove ops over 20 items: JSON state 49,109 → 964 bytes; states in the older tombstone format still load |
 | `converge/rga.py` | `RGA` | character-level Replicated Growable Array: ids `(lamport, replica)`, origin tree walked newest-sibling-first, tombstone deletes, iterative walk (no recursion limit); local inserts/deletes patch a cached visible order instead of re-walking (5,000 typed chars + 1,000 deletes: 8.1 s -> 0.03 s) |
 | `converge/vclock.py` | `VersionVector` | per-replica event counts; `compare()` → `before` / `after` / `equal` / `concurrent`; merge = pointwise max |
@@ -154,12 +156,13 @@ converged: yes
 
 ```
 $ python3 -m converge.fuzz --trials 200 --seed 1
-gcounter    200 trials converged  (0.08 s)
-pncounter   200 trials converged  (0.12 s)
-lww         200 trials converged  (0.10 s)
-orset       200 trials converged  (0.22 s)
-rga         200 trials converged  (1.08 s)
-all 1000 trials passed in 1.60 s
+gcounter    200 trials converged  (0.09 s)
+pncounter   200 trials converged  (0.20 s)
+lww         200 trials converged  (0.13 s)
+mvregister  200 trials converged  (0.66 s)
+orset       200 trials converged  (0.28 s)
+rga         200 trials converged  (1.00 s)
+all 1200 trials passed in 2.36 s
 ```
 
 Options: `--trials N`, `--seed S`, `--ops K` (operations per trial),
@@ -271,7 +274,7 @@ LWW tie-breaking and causal overwrite despite a slow clock; add-wins and
 observed-remove semantics; RGA local editing, 5000-character documents,
 concurrent same-position inserts, non-interleaving of concurrent runs,
 delete/insert races and 25-seed multi-replica convergence; the fuzzer as
-a test (200 trials for each of five types, well under 30 s), fuzzer
+a test (200 trials for each of six types, well under 30 s), fuzzer
 determinism, a check that the fuzzer actually catches a broken merge, and
 the demo converging.
 
