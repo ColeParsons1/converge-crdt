@@ -50,18 +50,21 @@ def lww_keep_older(self, other):
     return self
 
 
-def orset_ignore_tombstones(self, other):
-    """Removes never propagate, so replicas disagree on membership."""
-    for element, tags in other.entries.items():
-        self.entries.setdefault(element, set()).update(tags)
+def orset_ignore_context(self, other):
+    """Union of dots, ignoring the causal context: removes never propagate."""
+    for element, dots in other.entries.items():
+        self.entries.setdefault(element, set()).update(dots)
+    for rid, n in other.vv.items():
+        self.vv[rid] = max(n, self.vv.get(rid, 0))
     return self
 
 
 def orset_replace_entries(self, other):
-    """Not a union: adopts the other side's tags wholesale."""
-    for element, tags in other.entries.items():
-        self.entries[element] = set(tags)
-    self.tombstones |= other.tombstones
+    """Not a union: adopts the other side's dots wholesale."""
+    for element, dots in other.entries.items():
+        self.entries[element] = set(dots)
+    for rid, n in other.vv.items():
+        self.vv[rid] = max(n, self.vv.get(rid, 0))
     return self
 
 
@@ -101,7 +104,7 @@ MUTANTS = [
     ("gcounter", GCounter, "merge", gcounter_sum),
     ("pncounter", PNCounter, "merge", pncounter_drop_decrements),
     ("lww", LWWRegister, "merge", lww_keep_older),
-    ("orset", ORSet, "merge", orset_ignore_tombstones),
+    ("orset", ORSet, "merge", orset_ignore_context),
     ("orset", ORSet, "merge", orset_replace_entries),
     ("rga", RGA, "merge", rga_ignore_deletes),
     ("rga", RGA, "merge", rga_resurrect),

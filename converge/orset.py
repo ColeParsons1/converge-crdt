@@ -1,20 +1,23 @@
-"""Observed-remove set with add-wins semantics.
+"""Observed-remove set with add-wins semantics (optimized, Bieniusa 2012).
 
-Every ``add`` attaches a globally unique tag ``(replica, counter)`` to the
-element.  ``remove`` tombstones only the tags this replica has *observed*
-for that element.  An element is present while it has at least one live
-(non-tombstoned) tag.  Consequently, when one replica removes ``x`` while
-another concurrently adds ``x``, the concurrent add's fresh tag was not
-observed by the remover, so ``x`` survives the merge: **add wins**.
+Every ``add`` attaches a globally unique *dot* ``(replica, counter)`` to
+the element.  ``remove`` drops the dots this replica has *observed* for
+that element.  An element is present while it has at least one dot.  When
+one replica removes ``x`` while another concurrently adds ``x``, the
+concurrent add's fresh dot was not observed by the remover, so ``x``
+survives the merge: **add wins**.
 
-State = (element -> set of *live* tags, set of tombstoned tags, local
-counter).  Logically merge is set union on both (commutative, associative
-and idempotent); a tag that is tombstoned is then dropped from
-``entries``, since the tombstone alone is enough to keep it dead when a
-stale replica sends it again.  Elements with no live tags disappear from
-``entries`` altogether, so remove-heavy workloads do not keep two copies
-of every dead tag.
+Instead of keeping a tombstone per removed dot, each replica keeps a
+causal context: a version vector ``vv`` mapping replica id -> highest
+counter seen.  Because states are always shipped whole, a replica that
+has seen dot ``(r, n)`` has seen every ``(r, k)`` with ``k <= n``.  A dot
+that is covered by ``vv`` but absent from ``entries`` was therefore
+removed.  Merge keeps a dot if both sides have it, or if one side has it
+and the other side's context has not yet seen it.  This is commutative,
+associative and idempotent, and the state is O(live dots + replicas)
+instead of O(every add ever made).
 """
+
 
 
 def _freeze(value):
@@ -37,75 +40,83 @@ def _check_element(element):
 class ORSet:
     def __init__(self, replica_id):
         self.replica_id = replica_id
-        self.entries = {}       # element -> set of (replica, counter) tags
-        self.tombstones = set()
-        self.counter = 0
+        self.entries = {}   # element -> set of live (replica, counter) dots
+        self.vv = {}        # replica -> highest counter observed (causal context)
+
+    @property
+    def counter(self):
+        """This replica's latest add counter."""
+        return self.vv.get(self.replica_id, 0)
 
     def add(self, element):
         _check_element(element)
-        self.counter += 1
-        tag = (self.replica_id, self.counter)
-        self.entries.setdefault(element, set()).add(tag)
-        return tag
+        n = self.counter + 1
+        self.vv[self.replica_id] = n
+        dot = (self.replica_id, n)
+        self.entries.setdefault(element, set()).add(dot)
+        return dot
 
     def remove(self, element):
-        """Remove ``element`` as currently observed; returns tags removed."""
-        live = self._live_tags(element)
-        self.tombstones |= live
-        self.entries.pop(element, None)
-        return live
-
-    def _live_tags(self, element):
-        return self.entries.get(element, set()) - self.tombstones
+        """Remove ``element`` as currently observed; returns dots removed."""
+        return self.entries.pop(element, set())
 
     def __contains__(self, element):
-        return bool(self._live_tags(element))
+        return element in self.entries
 
     def elements(self):
-        return sorted((e for e in self.entries if self._live_tags(e)), key=repr)
+        return sorted(self.entries, key=repr)
 
     def __len__(self):
-        return len(self.elements())
+        return len(self.entries)
+
+    def _seen(self, dot):
+        return dot[1] <= self.vv.get(dot[0], 0)
 
     def merge(self, other):
-        self.tombstones |= other.tombstones
-        for element, tags in other.entries.items():
-            fresh = tags - self.tombstones
-            if fresh:
-                self.entries.setdefault(element, set()).update(fresh)
-        for element in list(self.entries):
-            live = self.entries[element] - self.tombstones
-            if live:
-                self.entries[element] = live
-            else:
-                del self.entries[element]
-        # keep our own counter ahead of any tag we have seen from ourselves
-        for tags in list(other.entries.values()) + [other.tombstones]:
-            for rid, n in tags:
-                if rid == self.replica_id and n > self.counter:
-                    self.counter = n
+        merged = {}
+        for element in set(self.entries) | set(other.entries):
+            mine = self.entries.get(element, set())
+            theirs = other.entries.get(element, set())
+            keep = mine & theirs
+            keep |= {d for d in mine - theirs if not other._seen(d)}
+            keep |= {d for d in theirs - mine if not self._seen(d)}
+            if keep:
+                merged[element] = keep
+        self.entries = merged
+        for rid, n in other.vv.items():
+            if n > self.vv.get(rid, 0):
+                self.vv[rid] = n
         return self
 
     def to_state(self):
         return {
-            "entries": {repr(e): [e, sorted(list(t) for t in tags)]
-                        for e, tags in sorted(self.entries.items(), key=lambda kv: repr(kv[0]))},
-            "tombstones": sorted(list(t) for t in self.tombstones),
-            "counter": self.counter,
+            "entries": {repr(e): [e, sorted(list(t) for t in dots)]
+                        for e, dots in sorted(self.entries.items(), key=lambda kv: repr(kv[0]))},
+            "vv": dict(sorted(self.vv.items())),
         }
 
     @classmethod
     def from_state(cls, replica_id, state):
+        """Load a ``to_state()`` dict.
+
+        States written before the causal-context format (with explicit
+        ``tombstones``) are converted: every dot they mention is covered by
+        the rebuilt version vector, and tombstoned dots are dropped.
+        """
         s = cls(replica_id)
-        s.tombstones = {tuple(t) for t in state["tombstones"]}
-        for _, (element, tags) in state["entries"].items():
-            live = {tuple(t) for t in tags} - s.tombstones
+        dead = {tuple(t) for t in state.get("tombstones", ())}
+        seen = list(dead)
+        for _, (element, dots) in state["entries"].items():
+            dots = {tuple(t) for t in dots}
+            seen.extend(dots)
+            live = dots - dead
             if live:
                 s.entries[_freeze(element)] = live
-        # our own tags may survive only as tombstones now, so look there too
-        own = [n for tags in list(s.entries.values()) + [s.tombstones]
-               for rid, n in tags if rid == replica_id]
-        s.counter = max([0, state.get("counter", 0)] + own)
+        if "vv" in state:
+            s.vv = {rid: int(n) for rid, n in state["vv"].items()}
+        for rid, n in seen:
+            if n > s.vv.get(rid, 0):
+                s.vv[rid] = n
         return s
 
     def same_contents(self, other):
@@ -113,7 +124,7 @@ class ORSet:
 
     def __eq__(self, other):
         return isinstance(other, ORSet) and self.entries == other.entries \
-            and self.tombstones == other.tombstones
+            and self.vv == other.vv
 
     def __repr__(self):
         return "ORSet(%r)" % (self.elements(),)

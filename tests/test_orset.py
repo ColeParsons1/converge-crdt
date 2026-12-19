@@ -98,35 +98,57 @@ class TestORSetElements(unittest.TestCase):
         self.assertEqual(len(s), 0)
 
 
-class TestORSetCompaction(unittest.TestCase):
-    def test_removed_tags_kept_only_as_tombstones(self):
+class TestORSetCausalContext(unittest.TestCase):
+    def test_removed_dots_leave_only_the_version_vector(self):
         a = ORSet("a")
         for _ in range(5):
             a.add("x")
         a.remove("x")
         self.assertEqual(a.entries, {})
-        self.assertEqual(len(a.tombstones), 5)
+        self.assertEqual(a.vv, {"a": 5})
+        self.assertEqual(a.to_state(), {"entries": {}, "vv": {"a": 5}})
 
-    def test_stale_replica_cannot_resurrect_compacted_element(self):
+    def test_stale_replica_cannot_resurrect_removed_element(self):
         a, stale = ORSet("a"), ORSet("b")
         a.add("x")
-        stale.merge(a)          # stale copy still holds x's live tag
+        stale.merge(a)          # stale copy still holds x's dot
         a.remove("x")
         a.merge(stale)
         self.assertNotIn("x", a)
-        self.assertEqual(a.entries, {})
         stale.merge(a)
         self.assertNotIn("x", stale)
 
-    def test_restart_does_not_reuse_tags_that_only_survive_as_tombstones(self):
+    def test_restart_does_not_reuse_removed_dots(self):
         import json
         a = ORSet("a")
         a.add("x")
-        a.remove("x")           # tag (a, 1) now lives only in tombstones
+        a.remove("x")           # dot (a, 1) survives only in the context
         restarted = ORSet.from_state("a", json.loads(json.dumps(a.to_state())))
-        tag = restarted.add("y")
-        self.assertEqual(tag, ("a", 2))
+        self.assertEqual(restarted.add("y"), ("a", 2))
         self.assertIn("y", restarted)
+
+    def test_legacy_tombstone_states_still_load(self):
+        legacy = {"entries": {"'x'": ["x", [["a", 1], ["b", 1]]],
+                              "'y'": ["y", [["a", 2]]]},
+                  "tombstones": [["a", 1], ["a", 2]], "counter": 2}
+        s = ORSet.from_state("a", legacy)
+        self.assertEqual(s.elements(), ["x"])
+        self.assertEqual(s.entries["x"], {("b", 1)})
+        self.assertEqual(s.vv, {"a": 2, "b": 1})
+        self.assertEqual(s.add("z"), ("a", 3))
+
+    def test_state_stays_small_under_add_remove_churn(self):
+        import json
+        a, b = ORSet("a"), ORSet("b")
+        for i in range(2000):
+            r = a if i % 2 else b
+            r.add("k%d" % (i % 10))
+            r.remove("k%d" % ((i + 3) % 10))
+            if i % 50 == 0:
+                a.merge(b)
+                b.merge(a)
+        a.merge(b)
+        self.assertLess(len(json.dumps(a.to_state())), 1500)
 
 
 if __name__ == "__main__":

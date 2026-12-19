@@ -90,7 +90,7 @@ until the oracle was tightened to exact add-wins membership.
 | --- | --- | --- |
 | `converge/gcounter.py` | `GCounter`, `PNCounter` | per-replica slots, merge = element-wise max; PN = pair of G-Counters |
 | `converge/lww.py` | `HybridLogicalClock`, `LWWRegister` | `(wall, logical, node)` HLC timestamps — monotonic even when the physical clock stalls or runs backwards, causally after anything received; register keeps the greatest timestamp |
-| `converge/orset.py` | `ORSet` | unique add tags + observed-remove tombstones; concurrent add vs. remove → **add wins**; removed tags are kept only as tombstones (3,000 add/remove ops over 20 items: JSON state 49,109 → 24,993 bytes) |
+| `converge/orset.py` | `ORSet` | optimized OR-Set: unique add dots + a version-vector causal context instead of tombstones (a dot the context covers but the entries lack was removed); concurrent add vs. remove → **add wins**; state is O(live dots + replicas) — 3,000 add/remove ops over 20 items: JSON state 49,109 → 964 bytes; states in the older tombstone format still load |
 | `converge/rga.py` | `RGA` | character-level Replicated Growable Array: ids `(lamport, replica)`, origin tree walked newest-sibling-first, tombstone deletes, iterative walk (no recursion limit); local inserts/deletes patch a cached visible order instead of re-walking (5,000 typed chars + 1,000 deletes: 8.1 s -> 0.03 s) |
 | `converge/replica.py` | `Replica` | one of each CRDT, with JSON `snapshot()` / `receive()` transport |
 | `converge/fuzz.py` | fuzzer | random ops on 3–5 replicas, partial gossip (half through JSON state), randomized anti-entropy, fold-order check, per-type oracles |
@@ -215,12 +215,15 @@ the converged state:
 ```
 $ python3 -m converge.bench
 type            ops/sec   merges/sec  state bytes
-gcounter         528123        70867           48
-pncounter        428195        40917          110
-lww              458030        75942           47
-orset            184187          185        46993
-rga                4634           44       148584
+gcounter         518630        59789           48
+pncounter        374381        31287          110
+lww              403586        62720           47
+orset            248623         1986         2305
+rga                4894           48       148584
 ```
+
+(Before the OR-Set switched from tombstones to a causal context the same
+run measured 185 orset merges/sec and a 46,993-byte state.)
 
 Options: `--ops N`, `--seed S`, `--kind TYPE` (repeatable).
 
