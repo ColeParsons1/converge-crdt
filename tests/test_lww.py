@@ -79,5 +79,22 @@ class TestLWWRegister(unittest.TestCase):
         self.assertEqual((a.get(), a.timestamp), before)
 
 
+class TestLWWLoadState(unittest.TestCase):
+    def test_write_after_reload_beats_the_loaded_write(self):
+        # replica "a" wrote at wall time 5000, persisted, and restarts on a
+        # machine whose clock reads 1000
+        before = LWWRegister("a", clock=ManualClock(5000))
+        before.set("old")
+        saved = before.to_state()
+        restarted = LWWRegister("a", clock=ManualClock(1000)).load_state(saved)
+        restarted.set("new")
+        self.assertGreater(restarted.timestamp, tuple(saved["timestamp"]))
+        # a peer still holding the old write must not revert it
+        peer = LWWRegister("b", clock=ManualClock(0)).load_state(saved)
+        restarted.merge(peer)
+        peer.merge(restarted)
+        self.assertEqual((restarted.get(), peer.get()), ("new", "new"))
+
+
 if __name__ == "__main__":
     unittest.main()

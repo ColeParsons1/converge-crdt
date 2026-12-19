@@ -79,8 +79,17 @@ class LWWRegister:
         return {"value": self.value, "timestamp": list(self.timestamp)}
 
     def load_state(self, state):
+        """Replace the register's contents with a ``to_state()`` dict.
+
+        The clock is advanced past the loaded timestamp: otherwise a
+        replica restarted on a machine whose clock is behind would issue
+        writes that sort *before* the value it already holds, and merging
+        with any peer would silently revert them.
+        """
         self.value = state["value"]
         self.timestamp = tuple(state["timestamp"])
+        if self.timestamp > (0, 0, ""):
+            self.hlc.update(self.timestamp)
         return self
 
     def __eq__(self, other):
